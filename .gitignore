@@ -1,0 +1,42 @@
+# Dependencies and build output
+node_modules/
+dist/
+dist-ssr/
+*.local
+
+# Environment and secrets
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# Local business data (never commit shop records)
+*.db
+*.sqlite
+*.sqlite3
+*.sqlite-*
+*.db-*
+/data/
+/backups/
+/recordings/
+cctv-recordings/
+
+# Runtime files and logs
+*.log
+logs/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# Editors and operating systems
+.vscode/*
+!.vscode/extensions.json
+.idea/
+.DS_Store
+Thumbs.db
+*.suo
+*.ntvs*
+*.njsproj
+*.sln
+*.sw?
