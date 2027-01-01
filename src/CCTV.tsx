@@ -1,7 +1,7 @@
 import {useCallback,useEffect,useRef,useState} from 'react'
 import './CCTV.css'
 type Recording={name:string;size:number;createdAt:string;url:string}
-const API='http://127.0.0.1:8787/api'
+const API='/api'
 const fmt=(n:number)=>n<1024*1024?`${(n/1024).toFixed(0)} KB`:`${(n/1024/1024).toFixed(1)} MB`
 export default function CCTV({expanded,onNotify}:{expanded:boolean;onNotify:(s:string)=>void}){
  const video=useRef<HTMLVideoElement>(null),stream=useRef<MediaStream|null>(null),recorder=useRef<MediaRecorder|null>(null),chunks=useRef<Blob[]>([])
