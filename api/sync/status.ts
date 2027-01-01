@@ -1,4 +1,4 @@
-import { sql, userFromRequest, workspaceForUser, send, options } from '../_lib/cloud'
+import { sql, userFromRequest, workspaceForUser, send, options } from '../_lib/cloud.js'
 
 export default async function handler(req: any, res: any) {
   if (req.method === 'OPTIONS') return options(req, res)

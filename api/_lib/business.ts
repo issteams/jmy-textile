@@ -1,4 +1,4 @@
-import { sql } from './cloud'
+import { sql } from './cloud.js'
 const TABLES=['products','suppliers','customers','sales','purchases','expenses','movements','sale_items','purchase_items','customer_payments','audit_log']
 const n=(v:any)=>Number(v||0)
 const uuid=(v:any)=>String(v||'').replace(/-/g,'').toLowerCase()

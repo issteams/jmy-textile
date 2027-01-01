@@ -1,4 +1,4 @@
-import { bodyOf, options, requireWorkspace, send, sql } from '../_lib/cloud'
+import { bodyOf, options, requireWorkspace, send, sql } from '../_lib/cloud.js'
 
 export default async function handler(req: any, res: any) {
   if (req.method === 'OPTIONS') return options(req, res)

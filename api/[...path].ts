@@ -1,5 +1,5 @@
-import { bodyOf, options, requireWorkspace, send } from './_lib/cloud'
-import { cloudIntelligence, cloudReports, cloudSnapshot } from './_lib/business'
+import { bodyOf, options, requireWorkspace, send } from './_lib/cloud.js'
+import { cloudIntelligence, cloudReports, cloudSnapshot } from './_lib/business.js'
 
 export default async function handler(req: any, res: any) {
   if (req.method === 'OPTIONS') return options(req, res)
