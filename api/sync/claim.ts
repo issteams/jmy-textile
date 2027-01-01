@@ -17,7 +17,8 @@ export default async function handler(req: any, res: any) {
     if (!workspaces[0]) return send(req, res, 503, { error: 'JMY Textile workspace is not initialized.' })
     const members = await sql()`SELECT COUNT(*)::int AS count FROM jmy_workspace_members WHERE workspace_id=${workspaces[0].id}::uuid`
     if (Number(members[0]?.count || 0) > 0) return send(req, res, 409, { error: 'The workspace has already been claimed. Ask its owner to add your account.' })
-    await sql()`INSERT INTO jmy_workspace_members(workspace_id,user_id,email,role) VALUES(${workspaces[0].id}::uuid,${user.id},${user.email},'owner') ON CONFLICT DO NOTHING`
+    const claimed = await sql()`INSERT INTO jmy_workspace_members(workspace_id,user_id,email,role) VALUES(${workspaces[0].id}::uuid,${user.id},${user.email},'owner') ON CONFLICT DO NOTHING RETURNING user_id`
+    if (!claimed.length) return send(req, res, 409, { error: 'The workspace has just been claimed. Ask its owner to add your account.' })
     return send(req, res, 200, { claimed: true, workspace: workspaces[0].name, role: 'owner' })
   } catch (error: any) {
     return send(req, res, error.status || 500, { error: error.message || 'Workspace claim failed.' })

@@ -22,7 +22,8 @@ export async function userFromRequest(req: any) {
   const token = header.match(/^Bearer\s+(.+)$/i)?.[1]
   if (!token) throw Object.assign(new Error('Sign in to continue.'), { status: 401 })
   try {
-    const { payload } = await jwtVerify(token, keySet(), { algorithms: ['EdDSA'] })
+    const authOrigin = new URL(process.env.NEON_AUTH_JWKS_URL!).origin
+    const { payload } = await jwtVerify(token, keySet(), { algorithms: ['EdDSA'], issuer: authOrigin, audience: authOrigin })
     if (!payload.sub) throw new Error('Missing user identity.')
     return { id: String(payload.sub), email: typeof payload.email === 'string' ? payload.email : '' }
   } catch {

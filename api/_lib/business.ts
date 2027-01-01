@@ -24,7 +24,7 @@ export async function cloudSnapshot(workspaceId:string){
 const dateKey=(v:any)=>new Intl.DateTimeFormat('en-CA',{timeZone:'Africa/Lagos',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date(String(v).replace(' ','T')+'Z'))
 export function cloudReports(s:any){
  const today=dateKey(new Date()),month=today.slice(0,7),ts=s.sales.filter((x:any)=>dateKey(x.created_at)===today),tp=s.customerPayments.filter((x:any)=>dateKey(x.created_at)===today),ms=s.sales.filter((x:any)=>dateKey(x.created_at).slice(0,7)===month),mp=s.customerPayments.filter((x:any)=>dateKey(x.created_at).slice(0,7)===month)
- const collected=(sales:any[],payments:any[])=>sales.filter((x:any)=>!x.customer_sync_uuid).reduce((a:number,x:any)=>a+x.paid,0)+payments.reduce((a:number,x:any)=>a+x.amount,0)
+ const collected=(sales:any[],payments:any[])=>sales.reduce((a:number,x:any)=>a+x.paid,0)+payments.reduce((a:number,x:any)=>a+x.amount,0)
  const monthlyMap=new Map<string,number>();for(const x of s.sales){const k=dateKey(x.created_at).slice(0,7);monthlyMap.set(k,(monthlyMap.get(k)||0)+x.total)}
  return {today:{count:ts.length,revenue:ts.reduce((a:number,x:any)=>a+x.total,0),collected:collected(ts,tp),receivables:ts.reduce((a:number,x:any)=>a+x.balance,0)},
  todayPurchases:s.purchases.filter((x:any)=>dateKey(x.created_at)===today).reduce((a:number,x:any)=>a+x.total,0),
