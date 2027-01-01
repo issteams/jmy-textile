@@ -1,47 +1,137 @@
-import {useEffect,useState} from 'react'
-import {createCustomer,getBusinessReport,listCustomers,listCustomerPayments,listExpenses,createExpense,listSales,recordCustomerPayment,getIntelligence,type Customer,type CustomerPayment,type Expense,type Sale,type BusinessReport} from './db'
-import './BusinessPages.css'
-const money=(n:number)=>'â‚¦'+Number(n||0).toLocaleString('en-NG',{maximumFractionDigits:2})
-type Props={notify:(s:string)=>void}
-function Metric({label,value,note}:{label:string;value:string;note:string}){return <div className="stat"><div>{label}</div><strong>{value}</strong><small>{note}</small></div>}
-export function CustomersPage({notify}:Props){
- const [customers,setCustomers]=useState<Customer[]>([]),[sales,setSales]=useState<Sale[]>([]),[payments,setPayments]=useState<CustomerPayment[]>([])
- const [name,setName]=useState(''),[phone,setPhone]=useState(''),[email,setEmail]=useState(''),[address,setAddress]=useState(''),[notes,setNotes]=useState(''),[saleId,setSaleId]=useState(''),[amount,setAmount]=useState(''),[method,setMethod]=useState<'Cash'|'Bank transfer'|'POS'>('Cash'),[busy,setBusy]=useState(false)
- const reload=async()=>{const [c,s,p]=await Promise.all([listCustomers(),listSales(),listCustomerPayments()]);setCustomers(c);setSales(s);setPayments(p)}
- useEffect(()=>{reload().catch(e=>notify(e.message))},[])
- const selected=sales.find(s=>s.id===Number(saleId))
- const save=async()=>{if(!name.trim()||busy)return;setBusy(true);try{await createCustomer({name,phone,email,address,notes});setName('');setPhone('');setEmail('');setAddress('');setNotes('');await reload();notify('Customer registered')}catch(e){notify(e instanceof Error?e.message:'Could not save customer')}finally{setBusy(false)}}
- const pay=async()=>{if(!selected||!amount||Number(amount)<=0||Number(amount)>selected.balance||busy)return;setBusy(true);try{await recordCustomerPayment({saleId:selected.id,amount:Number(amount),paymentMethod:method});setAmount('');setSaleId('');await reload();notify('Customer payment recorded')}catch(e){notify(e instanceof Error?e.message:'Payment could not be recorded')}finally{setBusy(false)}}
- const debt=customers.reduce((n,c)=>n+c.balance,0)
- return <><section className="panel full"><div className="panelhead"><span><b>Register customer</b><small>Keep customer contact details and link sales to their account.</small></span></div><div className="business-form"><label>Customer name<input value={name} onChange={e=>setName(e.target.value)} placeholder="Full name"/></label><label>Phone<input value={phone} onChange={e=>setPhone(e.target.value)} placeholder="Phone number"/></label><label>Email<input value={email} onChange={e=>setEmail(e.target.value)} placeholder="Email address"/></label><label>Address<input value={address} onChange={e=>setAddress(e.target.value)} placeholder="Address"/></label><label>Notes<input value={notes} onChange={e=>setNotes(e.target.value)} placeholder="Optional notes"/></label><button className="primary" disabled={!name.trim()||busy} onClick={save}>Save customer</button></div></section><div className="stats"><Metric label="Registered customers" value={String(customers.length)} note="Customer accounts"/><Metric label="Customer sales" value={money(customers.reduce((n,c)=>n+c.total_spent,0))} note="Linked sales revenue"/><Metric label="Outstanding balances" value={money(debt)} note="Unpaid customer credit"/><Metric label="Payments recorded" value={money(payments.reduce((n,p)=>n+p.amount,0))} note="Customer repayments"/></div><section className="panel full"><div className="panelhead"><span><b>Customer directory</b><small>Purchase history and outstanding balances</small></span><b>{customers.length} customers</b></div><div className="tablewrap"><table><thead><tr><th>CUSTOMER</th><th>PHONE</th><th>SALES</th><th>TOTAL SPENT</th><th>OUTSTANDING</th><th>ADDED</th></tr></thead><tbody>{customers.map(c=><tr key={c.id}><td><b>{c.name}</b></td><td>{c.phone||'â€”'}</td><td>{c.sales_count}</td><td>{money(c.total_spent)}</td><td><b className={c.balance>0?'debt':'good'}>{money(c.balance)}</b></td><td>{new Date(c.created_at+'Z').toLocaleDateString()}</td></tr>)}</tbody></table>{!customers.length&&<p className="noresults">No customers registered yet.</p>}</div></section><section className="panel full"><div className="panelhead"><span><b>Receive customer payment</b><small>Apply repayment to an outstanding credit sale. Each payment is recorded in the ledger.</small></span></div><div className="business-form"><label className="wide">Outstanding sale<select value={saleId} onChange={e=>{setSaleId(e.target.value);const s=sales.find(x=>x.id===Number(e.target.value));setAmount(s?String(s.balance):'')}}><option value="">Choose customer sale</option>{sales.filter(s=>s.customer_id&&s.balance>0).map(s=><option key={s.id} value={s.id}>{s.customer_name} Â· {s.receipt_no} Â· due {money(s.balance)}</option>)}</select></label><label>Amount received<input type="number" min="0.01" max={selected?.balance||undefined} value={amount} onChange={e=>setAmount(e.target.value)}/></label><label>Payment method<select value={method} onChange={e=>setMethod(e.target.value as typeof method)}><option>Cash</option><option>Bank transfer</option><option>POS</option></select></label><button className="primary" disabled={!selected||!amount||Number(amount)<=0||Number(amount)>(selected?.balance||0)||busy} onClick={pay}>Record payment</button></div></section><section className="panel full"><div className="panelhead"><span><b>Customer payment ledger</b><small>Repayments recorded against credit sales</small></span></div><div className="tablewrap"><table><thead><tr><th>DATE</th><th>CUSTOMER</th><th>RECEIPT</th><th>METHOD</th><th>AMOUNT</th></tr></thead><tbody>{payments.map(p=><tr key={p.id}><td>{new Date(p.created_at+'Z').toLocaleString()}</td><td>{(p as CustomerPayment & {customer_name?:string}).customer_name||'â€”'}</td><td className="sku">{(p as CustomerPayment & {receipt_no?:string}).receipt_no||'â€”'}</td><td>{p.payment_method}</td><td><b>{money(p.amount)}</b></td></tr>)}</tbody></table>{!payments.length&&<p className="noresults">Customer repayments will appear here.</p>}</div></section></>
-}
-export function ExpensesPage({notify}:Props){
- const [expenses,setExpenses]=useState<Expense[]>([]),[category,setCategory]=useState('Rent'),[description,setDescription]=useState(''),[amount,setAmount]=useState(''),[method,setMethod]=useState<'Cash'|'Bank transfer'|'POS'>('Cash'),[busy,setBusy]=useState(false)
- const reload=()=>listExpenses().then(setExpenses);useEffect(()=>{reload().catch(e=>notify(e.message))},[])
- const save=async()=>{if(!description.trim()||Number(amount)<=0||busy)return;setBusy(true);try{await createExpense({category,description,amount:Number(amount),paymentMethod:method});setDescription('');setAmount('');await reload();notify('Expense recorded')}catch(e){notify(e instanceof Error?e.message:'Expense could not be saved')}finally{setBusy(false)}}
- const total=expenses.reduce((n,e)=>n+e.amount,0),monthKey=(d:Date)=>`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}`,month=expenses.filter(e=>monthKey(new Date(e.created_at+'Z'))===monthKey(new Date())).reduce((n,e)=>n+e.amount,0)
- return <><section className="panel full"><div className="panelhead"><span><b>Record business expense</b><small>Track rent, utilities, transport, salaries and other operating costs.</small></span></div><div className="business-form"><label>Category<select value={category} onChange={e=>setCategory(e.target.value)}>{['Rent','Utilities','Transport','Salaries','Packaging','Repairs','Marketing','Bank charges','Other'].map(x=><option key={x}>{x}</option>)}</select></label><label className="wide">Description<input value={description} onChange={e=>setDescription(e.target.value)} placeholder="What was this expense for?"/></label><label>Amount (â‚¦)<input type="number" min="0.01" value={amount} onChange={e=>setAmount(e.target.value)} placeholder="0.00"/></label><label>Payment method<select value={method} onChange={e=>setMethod(e.target.value as typeof method)}><option>Cash</option><option>Bank transfer</option><option>POS</option></select></label><button className="primary" disabled={!description.trim()||Number(amount)<=0||busy} onClick={save}>{busy?'Savingâ€¦':'Record expense'}</button></div></section><div className="stats"><Metric label="Expense entries" value={String(expenses.length)} note="Recorded transactions"/><Metric label="Total expenses" value={money(total)} note="All recorded expenses"/><Metric label="This month" value={money(month)} note="Operating expenses"/><Metric label="Latest expense" value={expenses.length?money(expenses[0].amount):money(0)} note={expenses[0]?.category||'No expense yet'}/></div><section className="panel full"><div className="panelhead"><span><b>Expense ledger</b><small>All recorded business expenses</small></span><b>{expenses.length} entries</b></div><div className="tablewrap"><table><thead><tr><th>DATE</th><th>CATEGORY</th><th>DESCRIPTION</th><th>PAYMENT</th><th>AMOUNT</th></tr></thead><tbody>{expenses.map(e=><tr key={e.id}><td>{new Date(e.created_at+'Z').toLocaleString()}</td><td><span className="movementtag">{e.category}</span></td><td>{e.description}</td><td>{e.payment_method}</td><td><b>{money(e.amount)}</b></td></tr>)}</tbody></table>{!expenses.length&&<p className="noresults">No expenses recorded yet.</p>}</div></section></>
-}
-export function FinancePage({notify}:Props){
- const [report,setReport]=useState<BusinessReport|null>(null),[customers,setCustomers]=useState<Customer[]>([]),[expenses,setExpenses]=useState<Expense[]>([])
- useEffect(()=>{Promise.all([getBusinessReport(),listCustomers(),listExpenses()]).then(([r,c,e])=>{setReport(r);setCustomers(c);setExpenses(e)}).catch(e=>notify(e.message))},[])
- if(!report)return <section className="panel coming"><p>Loading financial summaryâ€¦</p></section>
- const receivables=customers.reduce((n,c)=>n+c.balance,0),cashMove=report.today.collected-report.todayPurchases-report.todayExpenses
- return <><div className="stats"><Metric label="Today's sales revenue" value={money(report.today.revenue)} note={`${report.today.count} transactions`}/><Metric label="Collected today" value={money(report.today.collected)} note="Money received from sales"/><Metric label="Outstanding receivables" value={money(receivables)} note="Unpaid customer balances"/><Metric label="Today's expenses" value={money(report.todayExpenses)} note="Operating expenses"/></div><div className="grid"><section className="panel"><div className="panelhead"><span><b>Today's cash movement</b><small>Collections, stock purchases and operating expenses</small></span></div><div className="finance-lines"><div><span>Money collected from sales</span><b>{money(report.today.collected)}</b></div><div><span>Inventory purchases</span><b>{money(report.todayPurchases)}</b></div><div><span>Operating expenses</span><b>{money(report.todayExpenses)}</b></div><div className="finance-net"><span>Net cash movement*</span><b>{money(cashMove)}</b></div></div><small className="disclaimer">*Cash movement is not accounting profit. Inventory purchases are not the same as cost of goods sold.</small></section><section className="panel"><div className="panelhead"><span><b>This month</b><small>Business activity to date</small></span></div><div className="finance-lines"><div><span>Sales revenue</span><b>{money(report.monthRevenue)}</b></div><div><span>Money collected</span><b>{money(report.monthCollected)}</b></div><div><span>Operating expenses</span><b>{money(report.monthExpenses)}</b></div><div><span>Customer balances</span><b>{money(receivables)}</b></div><div><span>Customers</span><b>{customers.length}</b></div><div><span>Expense entries</span><b>{expenses.length}</b></div></div></section></div><section className="panel full"><div className="panelhead"><span><b>Recent expenses</b><small>Latest cashbook outflows</small></span><a onClick={()=>window.dispatchEvent(new CustomEvent('jmy-open-expenses'))}>Expense book â†’</a></div><div className="tablewrap"><table><thead><tr><th>DATE</th><th>CATEGORY</th><th>DESCRIPTION</th><th>METHOD</th><th>AMOUNT</th></tr></thead><tbody>{report.recentExpenses.map(e=><tr key={e.id}><td>{new Date(e.created_at+'Z').toLocaleString()}</td><td>{e.category}</td><td>{e.description}</td><td>{e.payment_method}</td><td><b>{money(e.amount)}</b></td></tr>)}</tbody></table>{!report.recentExpenses.length&&<p className="noresults">No expense entries yet.</p>}</div></section></>
-}
-export function ReportsPage({notify}:Props){
- const [report,setReport]=useState<BusinessReport|null>(null),[customers,setCustomers]=useState<Customer[]>([])
- useEffect(()=>{Promise.all([getBusinessReport(),listCustomers()]).then(([r,c])=>{setReport(r);setCustomers(c)}).catch(e=>notify(e.message))},[])
- if(!report)return <section className="panel coming"><p>Loading business reportsâ€¦</p></section>
- const rows:[string,number][]=[['Sales revenue',report.today.revenue],['Money collected',report.today.collected],['Outstanding on today sales',report.today.receivables],['Inventory purchases',report.todayPurchases],['Operating expenses',report.todayExpenses],['All customer receivables',customers.reduce((n,c)=>n+c.balance,0)]]
- const exportCsv=()=>{const csv=['Metric,Amount',...rows.map(([k,v])=>`"${k}",${v}`)].join('\n');const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([csv],{type:'text/csv'}));a.download='jmy-business-report.csv';a.click();URL.revokeObjectURL(a.href)}
- return <><section className="panel full"><div className="panelhead"><span><b>Daily business report</b><small>Local business date Â· {new Date().toLocaleDateString()}</small></span><button className="secondary" onClick={exportCsv}>Export CSV â†“</button></div><div className="tablewrap"><table><thead><tr><th>METRIC</th><th>AMOUNT</th></tr></thead><tbody>{rows.map(([k,v])=><tr key={k}><td>{k}</td><td><b>{money(v)}</b></td></tr>)}</tbody></table></div></section><section className="panel full"><div className="panelhead"><span><b>Monthly sales revenue</b><small>Recorded revenue grouped by month</small></span></div><div className="tablewrap"><table><thead><tr><th>MONTH</th><th>SALES REVENUE</th></tr></thead><tbody>{report.monthly.map(m=><tr key={m.month}><td>{m.month}</td><td><b>{money(m.revenue)}</b></td></tr>)}</tbody></table>{!report.monthly.length&&<p className="noresults">Monthly sales data will appear here.</p>}</div></section><p className="disclaimer">Reports distinguish revenue, actual collections, customer receivables, inventory purchases and operating expenses. They do not label revenue minus purchases as profit because inventory cost of goods sold has not yet been calculated.</p></>
-}
+\İÛY\ˆ\™XİÜOØÛX[”\˜Ú\ÙH\İÜH[™İ]İ[™[™È˜[[˜Ù\ÏÜÛX[ÜÜ[Øİ\İÛY\œË›[™İHİ\İÛY\œÏØÙ]]ˆÛ\ÜÓ˜[YOHX›]Ü˜\X›OXYÕTÕÓQTİ”Ó‘Oİ”ĞSTÏİ•ÕSÔS•İ“ÕUÕS‘S‘ÏİQQİİİXY›ÙOØİ\İÛY\œË›X\
+ÏOˆÙ^O^ØËšYOØË›˜[Y_OØİØËœÛ™_	ø %	ßOİØËœØ[\×ØÛİ[OİÛ[Û™^JËİ[ÜÜ[
+_OİˆÛ\ÜÓ˜[YO^ØË˜˜[[˜ÙOŒÉÙX	Î‰ÙÛÛÙ	ßOÛ[Û™^JË˜˜[[˜ÙJ_OØİÛ™]È]JË˜Ü™X]YØ]
+ÉÖ‰ÊKÓØØ[Q]Tİš[™Ê
+_OİİŠ_Oİ›ÙOİX›OÈXİ\İÛY\œË›[™İ	‰Û\ÜÓ˜[YOH››Ü™\İ[È“›Èİ\İÛY\œÈ™YÚ\İ\™YY]ÜŸOÙ]ÜÙXİ[ÛÙXİ[ÛˆÛ\ÜÓ˜[YOHœ[™[[]ˆÛ\ÜÓ˜[YOHœ[™[XYÜ[”™XÙZ]™Hİ\İÛY\ˆ^[Y[ØÛX[\H™\^[Y[È[ˆİ]İ[™[™ÈÜ™Y]Ø[KˆXXÚ^[Y[\È™XÛÜ™Y[ˆHYÙ\‹ÜÛX[ÜÜ[Ù]]ˆÛ\ÜÓ˜[YOH˜\Ú[™\ÜËY›Ü›HX™[Û\ÜÓ˜[YOHÚYH“İ]İ[™[™ÈØ[OÙ[Xİ˜[YO^ÜØ[RYHÛÚ[™ÙO^ÙOOÜÙ]Ø[RY
+K\™Ù]˜[YJNØÛÛœİÏ\Ø[\Ë™š[™
+OšYOOS[X™\ŠK\™Ù]˜[YJJNÜÙ][[İ[
+ÏÔİš[™ÊË˜˜[[˜ÙJN‰ÉÊ__OÜ[Ûˆ˜[YOHˆÚÛÜÙHİ\İÛY\ˆØ[OÛÜ[ÛÜØ[\Ë™š[\ŠÏOœË˜İ\İÛY\—ÚY	‰œË˜˜[[˜ÙOŒ
+K›X\
+ÏOÜ[ÛˆÙ^O^ÜËšYH˜[YO^ÜËšYOÜË˜İ\İÛY\—Û˜[Y_H0­ÈÜËœ™XÙZ\Û›ßH0­ÈYHÛ[Û™^JË˜˜[[˜ÙJ_OÛÜ[ÛŠ_OÜÙ[XİÛX™[X™[[[İ[™XÙZ]™Y[œ]\OH›[X™\ˆˆZ[HŒŒHˆX^^ÜÙ[XİYË˜˜[[˜Ù_[™Yš[™YH˜[YO^Ø[[İ[HÛÚ[™ÙO^ÙOOœÙ][[İ[
+K\™Ù]˜[YJ_KÏÛX™[X™[”^[Y[Y]ÙÙ[Xİ˜[YO^ÛY]ÙHÛÚ[™ÙO^ÙOOœÙ]Y]Ù
+K\™Ù]˜[YH\È\[ÙˆY]Ù
+_OÜ[ÛØ\ÚÛÜ[ÛÜ[Û˜[šÈ˜[œÙ™\ÛÜ[ÛÜ[Û”ÔÏÛÜ[ÛÜÙ[XİÛX™[]ÛˆÛ\ÜÓ˜[YOHœš[X\Hˆ\ØX›Y^È\Ù[XİYX[[İ[[X™\Š[[İ[
+OL[X™\Š[[İ[
+OŠÙ[XİYË˜˜[[˜Ù_
+_\Ş_HÛÛXÚÏ^Ü^_O”™XÛÜ™^[Y[Ø]ÛÙ]ÜÙXİ[ÛÙXİ[ÛˆÛ\ÜÓ˜[YOHœ[™[[]ˆÛ\ÜÓ˜[YOHœ[™[XYÜ[İ\İÛY\ˆ^[Y[YÙ\ØÛX[”™\^[Y[È™XÛÜ™YYØZ[œİÜ™Y]Ø[\ÏÜÛX[ÜÜ[Ù]]ˆÛ\ÜÓ˜[YOHX›]Ü˜\X›OXY‘UOİÕTÕÓQTİ”‘PÑRTİ“QUÑİSSÕS•İİİXY›ÙOÜ^[Y[Ë›X\
+OˆÙ^O^ÜšYOÛ™]È]J˜Ü™X]YØ]
+ÉÖ‰ÊKÓØØ[Tİš[™Ê
+_OİÊ\Èİ\İÛY\”^[Y[	ˆØİ\İÛY\—Û˜[YOÎœİš[™ßJK˜İ\İÛY\—Û˜[Y_	ø %	ßOİÛ\ÜÓ˜[YOHœÚİHÊ\Èİ\İÛY\”^[Y[	ˆÜ™XÙZ\Û›ÏÎœİš[™ßJKœ™XÙZ\Û›ß	ø %	ßOİÜœ^[Y[ÛY]ÙOİÛ[Û™^J˜[[İ[
+_OØİİŠ_Oİ›ÙOİX›OÈ\^[Y[Ë›[™İ	‰Û\ÜÓ˜[YOH››Ü™\İ[Èİ\İÛY\ˆ™\^[Y[ÈÚ[\X\ˆ\™KÜŸOÙ]ÜÙXİ[ÛÏ‚ŸB™^Ü[˜İ[Ûˆ^[œÙ\ÔYÙJÛ›İY_N”›ÜÊ^ÂˆÛÛœİÙ^[œÙ\ËÙ]^[œÙ\×O]\ÙTİ]O^[œÙV×OŠ×JKØØ]YÛÜKÙ]Ø]YÛÜWO]\ÙTİ]J	Ô™[	ÊKÙ\ØÜš\[Û‹Ù]\ØÜš\[Û—O]\ÙTİ]J	ÉÊKØ[[İ[Ù][[İ[O]\ÙTİ]J	ÉÊKÛY]ÙÙ]Y]ÙO]\ÙTİ]O	ĞØ\Ú	ß	Ğ˜[šÈ˜[œÙ™\‰ß	ÔÔÉÏŠ	ĞØ\Ú	ÊKØ\ŞKÙ]\ŞWO]\ÙTİ]J˜[ÙJBˆÛÛœİ™[ØYJ
+OO›\İ^[œÙ\Ê
+K[ŠÙ]^[œÙ\ÊNİ\ÙQY™™Xİ
 
-export function IntelligencePage({notify}:{notify:(s:string)=>void}){
- const [data,setData]=useState<import('./db').IntelligenceReport|null>(null)
- useEffect(()=>{getIntelligence().then(setData).catch(e=>notify(e.message))},[])
- if(!data)return <section className="panel coming"><p>Preparing business insightsâ€¦</p></section>
- const max=Math.max(1,...data.dailySales.map(d=>d.revenue))
- return <><div className="stats"><Metric label="Products tracked" value={String(data.productCount)} note="Active product catalogue"/><Metric label="Units in stock" value={data.stockUnits.toLocaleString('en-NG')} note="Current stock quantity"/><Metric label="Reorder alerts" value={String(data.lowStock.length)} note="At or below reorder threshold"/><Metric label="Products sold" value={String(data.topProducts.length)} note="Products with recorded sales"/></div><section className="panel full"><div className="panelhead"><span><b>Sales activity Â· last 14 days</b><small>Daily recorded sales revenue</small></span></div>{data.dailySales.length?<div className="insight-bars">{data.dailySales.map(d=><div className="insight-bar" key={d.day}><b>{money(d.revenue)}</b><i style={{height:`${Math.max(4,d.revenue/max*100)}%`}}/><small>{new Date(d.day+'T00:00:00').toLocaleDateString(undefined,{month:'short',day:'numeric'})}</small></div>)}</div>:<p className="noresults">Sales trends will appear after transactions are recorded.</p>}</section><div className="grid"><section className="panel"><div className="panelhead"><span><b>Top-selling products</b><small>Ranked by recorded sales revenue</small></span></div><div className="tablewrap"><table><thead><tr><th>PRODUCT</th><th>UNITS</th><th>REVENUE</th></tr></thead><tbody>{data.topProducts.map(p=><tr key={p.productId}><td>{p.productName}</td><td>{p.unitsSold}</td><td><b>{money(p.revenue)}</b></td></tr>)}</tbody></table>{!data.topProducts.length&&<p className="noresults">No sales data yet.</p>}</div></section><section className="panel"><div className="panelhead"><span><b>Customers by sales value</b><small>Registered customer accounts</small></span></div><div className="tablewrap"><table><thead><tr><th>CUSTOMER</th><th>ORDERS</th><th>REVENUE</th></tr></thead><tbody>{data.topCustomers.map(c=><tr key={c.id}><td>{c.name}</td><td>{c.orders}</td><td><b>{money(c.revenue)}</b></td></tr>)}</tbody></table>{!data.topCustomers.length&&<p className="noresults">Customer insights appear when registered customers make purchases.</p>}</div></section></div><section className="panel full"><div className="panelhead"><span><b>Reorder recommendations</b><small>Products at or below their configured minimum stock level</small></span><b>{data.lowStock.length} alerts</b></div><div className="tablewrap"><table><thead><tr><th>PRODUCT</th><th>ON HAND</th><th>REORDER AT</th><th>STATUS</th></tr></thead><tbody>{data.lowStock.map(p=><tr key={p.id}><td><b>{p.name}</b><small className="sku"> Â· {p.sku}</small></td><td>{p.qty} {p.unit}</td><td>{p.reorderLevel} {p.unit}</td><td><span className="low">Reorder needed</span></td></tr>)}</tbody></table>{!data.lowStock.length&&<p className="noresults">No products currently need restocking.</p>}</div></section><section className="panel full"><div className="panelhead"><span><b>Slow-moving stock</b><small>Products with the lowest recorded sales in the last 30 days. Use this as a review signal, not an automatic clearance decision.</small></span></div><div className="tablewrap"><table><thead><tr><th>PRODUCT</th><th>ON HAND</th><th>SOLD Â· 30 DAYS</th><th>LAST SALE</th></tr></thead><tbody>{data.slowMoving.map(p=><tr key={p.id}><td><b>{p.name}</b></td><td>{p.qty} {p.unit}</td><td>{p.soldLast30}</td><td>{p.lastSold?new Date(p.lastSold+'Z').toLocaleDateString():'No recorded sale'}</td></tr>)}</tbody></table>{!data.slowMoving.length&&<p className="noresults">No products to analyse yet.</p>}</div></section></>
-}
+
+OOÜ™[ØY
+
+K˜Ø]Ú
+OO››İYJK›Y\ÜØYÙJJ_K×JBˆÛÛœİØ]™OX\Ş[˜Ê
+OOÚYŠY\ØÜš\[Û‹š[J
+_[X™\Š[[İ[
+OL\ŞJ\™]\›ÜÙ]\ŞJYJNİ^Ø]ØZ]Ü™X]Q^[œÙJØØ]YÛÜK\ØÜš\[Û‹[[İ[“[X™\Š[[İ[
+K^[Y[Y]Ù›Y]ÙJNÜÙ]\ØÜš\[ÛŠ	ÉÊNÜÙ][[İ[
+	ÉÊNØ]ØZ]™[ØY
+
+NÛ›İYJ	Ñ^[œÙH™XÛÜ™Y	Ê_XØ]Ú
+J^Û›İYJH[œİ[˜Ù[Ùˆ\œ›ÜÙK›Y\ÜØYÙN‰Ñ^[œÙHÛİ[›İ™HØ]™Y	Ê_Yš[˜[^ÜÙ]\ŞJ˜[ÙJ__BˆÛÛœİİ[Y^[œÙ\Ëœ™YXÙJ
+‹JOO›ŠÙK˜[[İ[
+K[ÛÙ^OJ‘]JOO˜	Ù™Ù][YX\Š
+_KIÔİš[™Ê™Ù][Û
+
+JÌJKœYİ\
+‹	Ì	Ê_X[ÛY^[œÙ\Ë™š[\ŠOO›[ÛÙ^J™]È]JK˜Ü™X]YØ]
+ÉÖ‰ÊJOOO[[ÛÙ^J™]È]J
+JJKœ™YXÙJ
+‹JOO›ŠÙK˜[[İ[
+Bˆ™]\›ˆÙXİ[ÛˆÛ\ÜÓ˜[YOHœ[™[[]ˆÛ\ÜÓ˜[YOHœ[™[XYÜ[”™XÛÜ™\Ú[™\ÜÈ^[œÙOØÛX[•˜XÚÈ™[][]Y\Ë˜[œÜÜØ[\šY\È[™İ\ˆÜ\˜][™ÈÛÜİËÜÛX[ÜÜ[Ù]]ˆÛ\ÜÓ˜[YOH˜\Ú[™\ÜËY›Ü›HX™[Ø]YÛÜOÙ[Xİ˜[YO^ØØ]YÛÜ_HÛÚ[™ÙO^ÙOOœÙ]Ø]YÛÜJK\™Ù]˜[YJ_OÖÉÔ™[	Ë	Õ][]Y\ÉË	Õ˜[œÜÜ	Ë	ÔØ[\šY\ÉË	ÔXÚØYÚ[™ÉË	Ô™\Z\œÉË	ÓX\šÙ][™ÉË	Ğ˜[šÈÚ\™Ù\ÉË	Óİ\‰×K›X\
+OÜ[ÛˆÙ^O^ŞOŞOÛÜ[ÛŠ_OÜÙ[XİÛX™[X™[Û\ÜÓ˜[YOHÚYH‘\ØÜš\[Û[œ]˜[YO^Ù\ØÜš\[ÛŸHÛÚ[™ÙO^ÙOOœÙ]\ØÜš\[ÛŠK\™Ù]˜[YJ_HXÙZÛ\H•Ú]Ø\È\È^[œÙH›ÜÈ‹ÏÛX™[X™[[[İ[
+8 ©ŠO[œ]\OH›[X™\ˆˆZ[HŒŒHˆ˜[YO^Ø[[İ[HÛÚ[™ÙO^ÙOOœÙ][[İ[
+K\™Ù]˜[YJ_HXÙZÛ\HŒŒ‹ÏÛX™[X™[”^[Y[Y]ÙÙ[Xİ˜[YO^ÛY]ÙHÛÚ[™ÙO^ÙOOœÙ]Y]Ù
+K\™Ù]˜[YH\È\[ÙˆY]Ù
+_OÜ[ÛØ\ÚÛÜ[ÛÜ[Û˜[šÈ˜[œÙ™\ÛÜ[ÛÜ[Û”ÔÏÛÜ[ÛÜÙ[XİÛX™[]ÛˆÛ\ÜÓ˜[YOHœš[X\Hˆ\ØX›Y^ÈY\ØÜš\[Û‹š[J
+_[X™\Š[[İ[
+OL\Ş_HÛÛXÚÏ^ÜØ]™_OØ\ŞOÉÔØ]š[™ø )‰Î‰Ô™XÛÜ™^[œÙIßOØ]ÛÙ]ÜÙXİ[Û]ˆÛ\ÜÓ˜[YOHœİ]ÈY]šXÈX™[H‘^[œÙH[šY\Èˆ˜[YO^Ôİš[™Ê^[œÙ\Ë›[™İ
+_H›İOH”™XÛÜ™Y˜[œØXİ[ÛœÈ‹ÏY]šXÈX™[H•İ[^[œÙ\Èˆ˜[YO^Û[Û™^Jİ[
+_H›İOH[™XÛÜ™Y^[œÙ\È‹ÏY]šXÈX™[H•\È[Ûˆ˜[YO^Û[Û™^J[Û
+_H›İOH“Ü\˜][™È^[œÙ\È‹ÏY]šXÈX™[H“]\İ^[œÙHˆ˜[YO^Ù^[œÙ\Ë›[™İÛ[Û™^J^[œÙ\ÖÌK˜[[İ[
+N›[Û™^J
+_H›İO^Ù^[œÙ\ÖÌOË˜Ø]YÛÜ_	Ó›È^[œÙHY]	ßKÏÙ]ÙXİ[ÛˆÛ\ÜÓ˜[YOHœ[™[[]ˆÛ\ÜÓ˜[YOHœ[™[XYÜ[‘^[œÙHYÙ\ØÛX[[™XÛÜ™Y\Ú[™\ÜÈ^[œÙ\ÏÜÛX[ÜÜ[Ù^[œÙ\Ë›[™İH[šY\ÏØÙ]]ˆÛ\ÜÓ˜[YOHX›]Ü˜\X›OXY‘UOİĞUQÓÔ–Oİ‘TĞÔ’TSÓİ”VSQS•İSSÕS•İİİXY›ÙOÙ^[œÙ\Ë›X\
+OOˆÙ^O^ÙKšYOÛ™]È]JK˜Ü™X]YØ]
+ÉÖ‰ÊKÓØØ[Tİš[™Ê
+_OİÜ[ˆÛ\ÜÓ˜[YOH›[İ™[Y[YÈÙK˜Ø]YÛÜ_OÜÜ[İÙK™\ØÜš\[ÛŸOİÙKœ^[Y[ÛY]ÙOİÛ[Û™^JK˜[[İ[
+_OØİİŠ_Oİ›ÙOİX›OÈY^[œÙ\Ë›[™İ	‰Û\ÜÓ˜[YOH››Ü™\İ[È“›È^[œÙ\È™XÛÜ™YY]ÜŸOÙ]ÜÙXİ[ÛÏ‚ŸB™^Ü[˜İ[Ûˆš[˜[˜ÙTYÙJÛ›İY_N”›ÜÊ^ÂˆÛÛœİÜ™\ÜÙ]™\ÜO]\ÙTİ]O\Ú[™\ÜÔ™\Ü[Š[
+KØİ\İÛY\œËÙ]İ\İÛY\œ×O]\ÙTİ]Oİ\İÛY\–×OŠ×JKÙ^[œÙ\ËÙ]^[œÙ\×O]\ÙTİ]O^[œÙV×OŠ×JBˆ\ÙQY™™Xİ
+
+
+OOÔ›ÛZ\ÙK˜[
+ÙÙ]\Ú[™\ÜÔ™\Ü
+
+K\İİ\İÛY\œÊ
+K\İ^[œÙ\Ê
+WJK[Š
+Ü‹ËWJOOÜÙ]™\Ü
+ŠNÜÙ]İ\İÛY\œÊÊNÜÙ]^[œÙ\ÊJ_JK˜Ø]Ú
+OO››İYJK›Y\ÜØYÙJJ_K×JBˆYŠ\™\Ü
+\™]\›ˆÙXİ[ÛˆÛ\ÜÓ˜[YOHœ[™[ÛÛZ[™È“ØY[™Èš[˜[˜ÚX[İ[[X\x )ÜÜÙXİ[Û‚ˆÛÛœİ™XÙZ]˜X›\ÏXİ\İÛY\œËœ™YXÙJ
+‹ÊOO›ŠØË˜˜[[˜ÙK
+KØ\Ú[İ™O\™\ÜÙ^K˜ÛÛXİY\™\ÜÙ^T\˜Ú\Ù\Ë\™\ÜÙ^Q^[œÙ\Âˆ™]\›ˆ]ˆÛ\ÜÓ˜[YOHœİ]ÈY]šXÈX™[H•Ù^IÜÈØ[\È™]™[YHˆ˜[YO^Û[Û™^J™\ÜÙ^Kœ™]™[YJ_H›İO^Ø	Ü™\ÜÙ^K˜Ûİ[H˜[œØXİ[ÛœØKÏY]šXÈX™[HÛÛXİYÙ^Hˆ˜[YO^Û[Û™^J™\ÜÙ^K˜ÛÛXİY
+_H›İOH“[Û™^H™XÙZ]™Yœ›ÛHØ[\È‹ÏY]šXÈX™[H“İ]İ[™[™È™XÙZ]˜X›\Èˆ˜[YO^Û[Û™^J™XÙZ]˜X›\Ê_H›İOH•[œZYİ\İÛY\ˆ˜[[˜Ù\È‹ÏY]šXÈX™[H•Ù^IÜÈ^[œÙ\Èˆ˜[YO^Û[Û™^J™\ÜÙ^Q^[œÙ\Ê_H›İOH“Ü\˜][™È^[œÙ\È‹ÏÙ]]ˆÛ\ÜÓ˜[YOH™ÜšYÙXİ[ÛˆÛ\ÜÓ˜[YOHœ[™[]ˆÛ\ÜÓ˜[YOHœ[™[XYÜ[•Ù^IÜÈØ\Ú[İ™[Y[ØÛX[ÛÛXİ[ÛœËİØÚÈ\˜Ú\Ù\È[™Ü\˜][™È^[œÙ\ÏÜÛX[ÜÜ[Ù]]ˆÛ\ÜÓ˜[YOH™š[˜[˜ÙK[[™\È]Ü[“[Û™^HÛÛXİYœ›ÛHØ[\ÏÜÜ[Û[Û™^J™\ÜÙ^K˜ÛÛXİY
+_OØÙ]]Ü[’[™[ÜH\˜Ú\Ù\ÏÜÜ[Û[Û™^J™\ÜÙ^T\˜Ú\Ù\Ê_OØÙ]]Ü[“Ü\˜][™È^[œÙ\ÏÜÜ[Û[Û™^J™\ÜÙ^Q^[œÙ\Ê_OØÙ]]ˆÛ\ÜÓ˜[YOH™š[˜[˜ÙK[™]Ü[“™]Ø\Ú[İ™[Y[
+ÜÜ[Û[Û™^JØ\Ú[İ™J_OØÙ]Ù]ÛX[Û\ÜÓ˜[YOH™\ØÛZ[Y\ˆŠØ\Ú[İ™[Y[\È›İXØÛİ[[™È›Ùš]ˆ[™[ÜH\˜Ú\Ù\È\™H›İHØ[YH\ÈÛÜİÙˆÛÛÙÈÛÛÜÛX[ÜÙXİ[ÛÙXİ[ÛˆÛ\ÜÓ˜[YOHœ[™[]ˆÛ\ÜÓ˜[YOHœ[™[XYÜ[•\È[ÛØÛX[\Ú[™\ÜÈXİ]š]HÈ]OÜÛX[ÜÜ[Ù]]ˆÛ\ÜÓ˜[YOH™š[˜[˜ÙK[[™\È]Ü[”Ø[\È™]™[YOÜÜ[Û[Û™^J™\Ü›[Û™]™[YJ_OØÙ]]Ü[“[Û™^HÛÛXİYÜÜ[Û[Û™^J™\Ü›[ÛÛÛXİY
+_OØÙ]]Ü[“Ü\˜][™È^[œÙ\ÏÜÜ[Û[Û™^J™\Ü›[Û^[œÙ\Ê_OØÙ]]Ü[İ\İÛY\ˆ˜[[˜Ù\ÏÜÜ[Û[Û™^J™XÙZ]˜X›\Ê_OØÙ]]Ü[İ\İÛY\œÏÜÜ[Øİ\İÛY\œË›[™İOØÙ]]Ü[‘^[œÙH[šY\ÏÜÜ[Ù^[œÙ\Ë›[™İOØÙ]Ù]ÜÙXİ[ÛÙ]ÙXİ[ÛˆÛ\ÜÓ˜[YOHœ[™[[]ˆÛ\ÜÓ˜[YOHœ[™[XYÜ[”™XÙ[^[œÙ\ÏØÛX[“]\İØ\Ú›ÛÚÈİ]›İÜÏÜÛX[ÜÜ[HÛÛXÚÏ^Ê
+OOÚ[™İË™\Ü]Ú]™[
+™]Èİ\İÛQ]™[
+	Ú›^K[Ü[‹Y^[œÙ\ÉÊJ_O‘^[œÙH›ÛÚÈ8¡¤ØOÙ]]ˆÛ\ÜÓ˜[YOHX›]Ü˜\X›OXY‘UOİĞUQÓÔ–Oİ‘TĞÔ’TSÓİ“QUÑİSSÕS•İİİXY›ÙOÜ™\Üœ™XÙ[^[œÙ\Ë›X\
+OOˆÙ^O^ÙKšYOÛ™]È]JK˜Ü™X]YØ]
+ÉÖ‰ÊKÓØØ[Tİš[™Ê
+_OİÙK˜Ø]YÛÜ_OİÙK™\ØÜš\[ÛŸOİÙKœ^[Y[ÛY]ÙOİÛ[Û™^JK˜[[İ[
+_OØİİŠ_Oİ›ÙOİX›OÈ\™\Üœ™XÙ[^[œÙ\Ë›[™İ	‰Û\ÜÓ˜[YOH››Ü™\İ[È“›È^[œÙH[šY\ÈY]ÜŸOÙ]ÜÙXİ[ÛÏ‚ŸB™^Ü[˜İ[Ûˆ™\ÜÔYÙJÛ›İY_N”›ÜÊ^ÂˆÛÛœİÜ™\ÜÙ]™\ÜO]\ÙTİ]O\Ú[™\ÜÔ™\Ü[Š[
+KØİ\İÛY\œËÙ]İ\İÛY\œ×O]\ÙTİ]Oİ\İÛY\–×OŠ×JBˆ\ÙQY™™Xİ
+
+
+OOÔ›ÛZ\ÙK˜[
+ÙÙ]\Ú[™\ÜÔ™\Ü
+
+K\İİ\İÛY\œÊ
+WJK[Š
+Ü‹×JOOÜÙ]™\Ü
+ŠNÜÙ]İ\İÛY\œÊÊ_JK˜Ø]Ú
+OO››İYJK›Y\ÜØYÙJJ_K×JBˆYŠ\™\Ü
+\™]\›ˆÙXİ[ÛˆÛ\ÜÓ˜[YOHœ[™[ÛÛZ[™È“ØY[™È\Ú[™\ÜÈ™\Üø )ÜÜÙXİ[Û‚ˆÛÛœİ›İÜÎ–Üİš[™Ë[X™\—V×OVÖÉÔØ[\È™]™[YIË™\ÜÙ^Kœ™]™[YWKÉÓ[Û™^HÛÛXİY	Ë™\ÜÙ^K˜ÛÛXİYKÉÓİ]İ[™[™ÈÛˆÙ^HØ[\ÉË™\ÜÙ^Kœ™XÙZ]˜X›\×KÉÒ[™[ÜH\˜Ú\Ù\ÉË™\ÜÙ^T\˜Ú\Ù\×KÉÓÜ\˜][™È^[œÙ\ÉË™\ÜÙ^Q^[œÙ\×KÉĞ[İ\İÛY\ˆ™XÙZ]˜X›\ÉËİ\İÛY\œËœ™YXÙJ
+‹ÊOO›ŠØË˜˜[[˜ÙK
+WWBˆÛÛœİ^ÜÜİJ
+OOØÛÛœİÜİVÉÓY]šXË[[İ[	Ë‹‹œ›İÜË›X\
+
+ÚË—JOO˜‰ÚßH‹	İŸX
+WKš›Ú[Š	×‰ÊNØÛÛœİOYØİ[Y[˜Ü™X]Q[[Y[
+	ØIÊNØKš™YUT“˜Ü™X]SØš™XİT“
+™]È›ØŠØÜİ—Kİ\N‰İ^ØÜİ‰ßJJNØK™İÛ›ØYIÚ›^KX\Ú[™\ÜË\™\Ü˜Üİ‰ÎØK˜ÛXÚÊ
+NÕT“œ™]›ÚÙSØš™XİT“
+Kš™YŠ_Bˆ™]\›ˆÙXİ[ÛˆÛ\ÜÓ˜[YOHœ[™[[]ˆÛ\ÜÓ˜[YOHœ[™[XYÜ[‘Z[H\Ú[™\ÜÈ™\ÜØÛX[“ØØ[\Ú[™\ÜÈ]H0­ÈÛ™]È]J
+KÓØØ[Q]Tİš[™Ê
+_OÜÛX[ÜÜ[]ÛˆÛ\ÜÓ˜[YOHœÙXÛÛ™\HˆÛÛXÚÏ^Ù^ÜÜİŸO‘^ÜÔÕˆ8¡¤ÏØ]ÛÙ]]ˆÛ\ÜÓ˜[YOHX›]Ü˜\X›OXY“QU’PÏİSSÕS•İİİXY›ÙOÜ›İÜË›X\
+
+ÚË—JOOˆÙ^O^ÚßOÚßOİÛ[Û™^JŠ_OØİİŠ_Oİ›ÙOİX›OÙ]ÜÙXİ[ÛÙXİ[ÛˆÛ\ÜÓ˜[YOHœ[™[[]ˆÛ\ÜÓ˜[YOHœ[™[XYÜ[“[ÛHØ[\È™]™[YOØÛX[”™XÛÜ™Y™]™[YHÜ›İ\YH[ÛÜÛX[ÜÜ[Ù]]ˆÛ\ÜÓ˜[YOHX›]Ü˜\X›OXY“SÓ•İ”ĞSTÈ‘U‘S•QOİİİXY›ÙOÜ™\Ü›[ÛK›X\
+OOˆÙ^O^ÛK›[ÛOÛK›[ÛOİÛ[Û™^JKœ™]™[YJ_OØİİŠ_Oİ›ÙOİX›OÈ\™\Ü›[ÛK›[™İ	‰Û\ÜÓ˜[YOH››Ü™\İ[È“[ÛHØ[\È]HÚ[\X\ˆ\™KÜŸOÙ]ÜÙXİ[ÛÛ\ÜÓ˜[YOH™\ØÛZ[Y\ˆ”™\ÜÈ\İ[™İZ\Ú™]™[YKXİX[ÛÛXİ[ÛœËİ\İÛY\ˆ™XÙZ]˜X›\Ë[™[ÜH\˜Ú\Ù\È[™Ü\˜][™È^[œÙ\Ëˆ^HÈ›İX™[™]™[YHZ[\È\˜Ú\Ù\È\È›Ùš]™XØ]\ÙH[™[ÜHÛÜİÙˆÛÛÙÈÛÛ\È›İY]™Y[ˆØ[İ[]YÜÏ‚ŸB‚™^Ü[˜İ[Ûˆ[[YÙ[˜ÙTYÙJÛ›İY_NÛ›İYNŠÎœİš[™ÊOO›ÚYJ^ÂˆÛÛœİÙ]KÙ]]WO]\ÙTİ]O[\Ü
+	Ë‹Ù‰ÊK’[[YÙ[˜ÙT™\Ü[Š[
+Bˆ\ÙQY™™Xİ
+
+
+OOÙÙ][[YÙ[˜ÙJ
+K[ŠÙ]]JK˜Ø]Ú
+OO››İYJK›Y\ÜØYÙJJ_K×JBˆYŠY]J\™]\›ˆÙXİ[ÛˆÛ\ÜÓ˜[YOHœ[™[ÛÛZ[™È”™\\š[™È\Ú[™\ÜÈ[œÚYÚø )ÜÜÙXİ[Û‚ˆÛÛœİX^SX]›X^
+K‹‹™]K™Z[TØ[\Ë›X\
+O™œ™]™[YJJBˆ™]\›ˆ]ˆÛ\ÜÓ˜[YOHœİ]ÈY]šXÈX™[H”›ÙXİÈ˜XÚÙYˆ˜[YO^Ôİš[™Ê]Kœ›ÙXİÛİ[
+_H›İOHXİ]™H›ÙXİØ][ÙİYH‹ÏY]šXÈX™[H•[š]È[ˆİØÚÈˆ˜[YO^Ù]KœİØÚÕ[š]ËÓØØ[Tİš[™Ê	Ù[‹S‘ÉÊ_H›İOHİ\œ™[İØÚÈ]X[]H‹ÏY]šXÈX™[H”™[Ü™\ˆ[\Èˆ˜[YO^Ôİš[™Ê]K›İÔİØÚË›[™İ
+_H›İOH]Üˆ™[İÈ™[Ü™\ˆ™\ÚÛ‹ÏY]šXÈX™[H”›ÙXİÈÛÛˆ˜[YO^Ôİš[™Ê]KÜ›ÙXİË›[™İ
+_H›İOH”›ÙXİÈÚ]™XÛÜ™YØ[\È‹ÏÙ]ÙXİ[ÛˆÛ\ÜÓ˜[YOHœ[™[[]ˆÛ\ÜÓ˜[YOHœ[™[XYÜ[”Ø[\ÈXİ]š]H0­È\İM^\ÏØÛX[‘Z[H™XÛÜ™YØ[\È™]™[YOÜÛX[ÜÜ[Ù]Ù]K™Z[TØ[\Ë›[™İÏ]ˆÛ\ÜÓ˜[YOHš[œÚYÚX˜\œÈÙ]K™Z[TØ[\Ë›X\
+O]ˆÛ\ÜÓ˜[YOHš[œÚYÚX˜\ˆˆÙ^O^Ù™^_OÛ[Û™^Jœ™]™[YJ_OØHİ[O^ŞÚZYÚ˜	ÓX]›X^
+œ™]™[YKÛX^
+ŒL
+_IX_KÏÛX[Û™]È]J™^JÉÕŒŒ	ÊKÓØØ[Q]Tİš[™Ê[™Yš[™YÛ[Û‰ÜÚÜ	Ë^N‰Û[Y\šXÉßJ_OÜÛX[Ù]Š_OÙ]Û\ÜÓ˜[YOH››Ü™\İ[È”Ø[\È™[™ÈÚ[\X\ˆY\ˆ˜[œØXİ[ÛœÈ\™H™XÛÜ™YÜŸOÜÙXİ[Û]ˆÛ\ÜÓ˜[YOH™ÜšYÙXİ[ÛˆÛ\ÜÓ˜[YOHœ[™[]ˆÛ\ÜÓ˜[YOHœ[™[XYÜ[•Ü\Ù[[™È›ÙXİÏØÛX[”˜[šÙYH™XÛÜ™YØ[\È™]™[YOÜÛX[ÜÜ[Ù]]ˆÛ\ÜÓ˜[YOHX›]Ü˜\X›OXY”“ÑPÕİ•S’UÏİ”‘U‘S•QOİİİXY›ÙOÙ]KÜ›ÙXİË›X\
+OˆÙ^O^Üœ›ÙXİYOÜœ›ÙXİ˜[Y_OİÜ[š]ÔÛÛOİÛ[Û™^Jœ™]™[YJ_OØİİŠ_Oİ›ÙOİX›OÈY]KÜ›ÙXİË›[™İ	‰Û\ÜÓ˜[YOH››Ü™\İ[È“›ÈØ[\È]HY]ÜŸOÙ]ÜÙXİ[ÛÙXİ[ÛˆÛ\ÜÓ˜[YOHœ[™[]ˆÛ\ÜÓ˜[YOHœ[™[XYÜ[İ\İÛY\œÈHØ[\È˜[YOØÛX[”™YÚ\İ\™Yİ\İÛY\ˆXØÛİ[ÏÜÛX[ÜÜ[Ù]]ˆÛ\ÜÓ˜[YOHX›]Ü˜\X›OXYÕTÕÓQTİ“Ô‘T”Ïİ”‘U‘S•QOİİİXY›ÙOÙ]KÜİ\İÛY\œË›X\
+ÏOˆÙ^O^ØËšYOØË›˜[Y_OİØË›Ü™\œßOİÛ[Û™^JËœ™]™[YJ_OØİİŠ_Oİ›ÙOİX›OÈY]KÜİ\İÛY\œË›[™İ	‰Û\ÜÓ˜[YOH››Ü™\İ[Èİ\İÛY\ˆ[œÚYÚÈ\X\ˆÚ[ˆ™YÚ\İ\™Yİ\İÛY\œÈXZÙH\˜Ú\Ù\ËÜŸOÙ]ÜÙXİ[ÛÙ]ÙXİ[ÛˆÛ\ÜÓ˜[YOHœ[™[[]ˆÛ\ÜÓ˜[YOHœ[™[XYÜ[”™[Ü™\ˆ™XÛÛ[Y[™][ÛœÏØÛX[”›ÙXİÈ]Üˆ™[İÈZ\ˆÛÛ™šYİ\™YZ[š[][HİØÚÈ]™[ÜÛX[ÜÜ[Ù]K›İÔİØÚË›[™İH[\ÏØÙ]]ˆÛ\ÜÓ˜[YOHX›]Ü˜\X›OXY”“ÑPÕİ“ÓˆS‘İ”‘SÔ‘TˆUİ”ÕUTÏİİİXY›ÙOÙ]K›İÔİØÚË›X\
+OˆÙ^O^ÜšYOÜ›˜[Y_OØÛX[Û\ÜÓ˜[YOHœÚİHˆ0­ÈÜœÚİ_OÜÛX[İÜœ]_HÜ[š]OİÜœ™[Ü™\“]™[HÜ[š]OİÜ[ˆÛ\ÜÓ˜[YOH›İÈ”™[Ü™\ˆ™YYYÜÜ[İİŠ_Oİ›ÙOİX›OÈY]K›İÔİØÚË›[™İ	‰Û\ÜÓ˜[YOH››Ü™\İ[È“›È›ÙXİÈİ\œ™[H™YY™\İØÚÚ[™ËÜŸOÙ]ÜÙXİ[ÛÙXİ[ÛˆÛ\ÜÓ˜[YOHœ[™[[]ˆÛ\ÜÓ˜[YOHœ[™[XYÜ[”ÛİË[[İš[™ÈİØÚÏØÛX[”›ÙXİÈÚ]HİÙ\İ™XÛÜ™YØ[\È[ˆH\İÌ^\Ëˆ\ÙH\È\ÈH™]šY]ÈÚYÛ˜[›İ[ˆ]]ÛX]XÈÛX\˜[˜ÙHXÚ\Ú[Û‹ÜÛX[ÜÜ[Ù]]ˆÛ\ÜÓ˜[YOHX›]Ü˜\X›OXY”“ÑPÕİ“ÓˆS‘İ”ÓÓ0­ÈÌVTÏİ“TÕĞSOİİİXY›ÙOÙ]KœÛİÓ[İš[™Ë›X\
+OˆÙ^O^ÜšYOÜ›˜[Y_OØİÜœ]_HÜ[š]OİÜœÛÛ\İÌOİÜ›\İÛÛÛ™]È]J›\İÛÛ
+ÉÖ‰ÊKÓØØ[Q]Tİš[™Ê
+N‰Ó›È™XÛÜ™YØ[IßOİİŠ_Oİ›ÙOİX›OÈY]KœÛİÓ[İš[™Ë›[™İ	‰Û\ÜÓ˜[YOH››Ü™\İ[È“›È›ÙXİÈÈ[˜[\ÙHY]ÜŸOÙ]ÜÙXİ[ÛÏ‚ŸB

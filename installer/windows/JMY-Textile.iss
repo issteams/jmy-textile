@@ -1,5 +1,5 @@
 #define MyAppName "JMY Textile OS"
-#define MyAppVersion "1.0.0"
+#define MyAppVersion "1.1.0"
 #define MyAppPublisher "JMY Textile"
 
 [Setup]
@@ -19,6 +19,7 @@ WizardStyle=modern
 
 [Files]
 Source: "..\..\server.py"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\..\sync_engine.py"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\..\dist\*"; DestDir: "{app}\dist"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "..\..\windows\Start-JMY-Textile.bat"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\..\windows\Run-JMY-Textile-Service.ps1"; DestDir: "{app}\windows"; Flags: ignoreversion

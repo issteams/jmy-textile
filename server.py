@@ -3,6 +3,7 @@
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from pathlib import Path
 import sqlite3, json, os, re, urllib.parse, mimetypes, time, urllib.request, urllib.error
+from sync_engine import initialize_sync, get_status as sync_status, get_changes as sync_changes, acknowledge as sync_acknowledge, apply_events as sync_apply_events, store_conflicts as sync_store_conflicts, list_conflicts as sync_list_conflicts, resolve_conflict as sync_resolve_conflict
 ROOT=Path(__file__).resolve().parent
 if os.environ.get('JMY_DATA_DIR'):
     DATA=Path(os.environ['JMY_DATA_DIR']).expanduser()
@@ -35,6 +36,7 @@ with connect() as c:
     CREATE TRIGGER IF NOT EXISTS audit_sale_payment AFTER UPDATE OF paid,balance ON sales WHEN OLD.paid<>NEW.paid OR OLD.balance<>NEW.balance BEGIN INSERT INTO audit_log(action,entity_type,entity_id,description) VALUES('updated','sale',NEW.id,'Payment updated · paid '||NEW.paid||' · balance '||NEW.balance); END;
     CREATE TRIGGER IF NOT EXISTS audit_movement_insert AFTER INSERT ON movements BEGIN INSERT INTO audit_log(action,entity_type,entity_id,description) VALUES('stock movement',NEW.type,NEW.id,'Product #'||NEW.product_id||' · quantity '||NEW.quantity||' · '||NEW.note); END;
     ''')
+initialize_sync(connect)
 def row(r):
     d=dict(r); d['createdAt']=d.pop('created_at',None); d['reorderLevel']=d.pop('reorder_level',None); d['productId']=d.pop('product_id',None); d['unitCost']=d.pop('unit_cost',None); return d
 class Handler(BaseHTTPRequestHandler):
@@ -44,7 +46,7 @@ class Handler(BaseHTTPRequestHandler):
         origin=self.headers.get('Origin','')
         if origin in ('http://localhost:5173','http://127.0.0.1:5173','http://localhost:4173','http://127.0.0.1:4173'):
             self.send_header('Access-Control-Allow-Origin',origin); self.send_header('Vary','Origin')
-        self.send_header('Access-Control-Allow-Headers','Content-Type, X-Recording-Extension'); self.send_header('Access-Control-Allow-Methods','GET,POST,DELETE,OPTIONS'); self.end_headers(); self.wfile.write(data)
+        self.send_header('Access-Control-Allow-Headers','Content-Type, Authorization, X-Recording-Extension'); self.send_header('Access-Control-Allow-Methods','GET,POST,DELETE,OPTIONS'); self.end_headers(); self.wfile.write(data)
     def body(self): return json.loads(self.rfile.read(int(self.headers.get('Content-Length',0))) or b'{}')
     def do_OPTIONS(self): self.send(204,{})
     def do_DELETE(self):
@@ -54,6 +56,12 @@ class Handler(BaseHTTPRequestHandler):
             f.unlink(); return self.send(200,{'deleted':True})
         return self.send(404,{'error':'Not found'})
     def do_GET(self):
+        sync_path=urllib.parse.urlsplit(self.path).path
+        if sync_path=='/api/sync/status': return self.send(200,sync_status(connect))
+        if sync_path=='/api/sync/changes':
+            query=urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
+            return self.send(200,sync_changes(connect,int(query.get('limit',['250'])[0])))
+        if sync_path=='/api/sync/conflicts': return self.send(200,sync_list_conflicts(connect))
         if self.path=='/api/assistant/status':
             model=os.environ.get('JMY_OLLAMA_MODEL','qwen2.5-coder:1.5b')
             try:
@@ -152,6 +160,21 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
     def do_POST(self):
+        sync_path=urllib.parse.urlsplit(self.path).path
+        if sync_path=='/api/sync/ack':
+            try: return self.send(200,sync_acknowledge(connect,self.body().get('accepted',[])))
+            except Exception as e: return self.send(400,{'error':str(e)})
+        if sync_path=='/api/sync/apply':
+            try:
+                data=self.body(); return self.send(200,sync_apply_events(connect,data.get('events',[]),data.get('nextCursor')))
+            except (ValueError,KeyError,TypeError,sqlite3.IntegrityError) as e: return self.send(409,{'error':str(e)})
+        if sync_path=='/api/sync/conflicts':
+            try: return self.send(200,sync_store_conflicts(connect,self.body().get('conflicts',[])))
+            except Exception as e: return self.send(400,{'error':str(e)})
+        if sync_path=='/api/sync/resolve':
+            try:
+                data=self.body(); return self.send(200,{'status':sync_resolve_conflict(connect,str(data.get('tableName','')),str(data.get('recordUuid','')),str(data.get('choice','')))})
+            except (ValueError,KeyError,TypeError,sqlite3.IntegrityError) as e: return self.send(409,{'error':str(e)})
         if self.path=='/api/assistant/chat':
             try:
                 data=self.body(); question=str(data.get('question','')).strip()
