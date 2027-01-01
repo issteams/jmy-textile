@@ -1,6 +1,6 @@
 import { authClient, getAuthToken } from './auth'
 
-const cloudApiBase = String(import.meta.env.VITE_CLOUD_API_URL || 'https://jmy-textile.vercel.app/api')
+const cloudApiBase = String(import.meta.env.VITE_CLOUD_API_URL || 'https://jmy-textile-echowavs.vercel.app/api')
 const CLOUD_API = cloudApiBase.endsWith('/') ? cloudApiBase.slice(0, -1) : cloudApiBase
 
 export type LocalSyncStatus = {

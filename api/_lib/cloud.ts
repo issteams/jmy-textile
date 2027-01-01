@@ -48,6 +48,7 @@ export function send(req: any, res: any, status: number, body: unknown) {
     'http://localhost:8787', 'http://127.0.0.1:8787',
     'http://localhost:4173', 'http://127.0.0.1:4173',
     'https://jmy-textile.vercel.app',
+    'https://jmy-textile-echowavs.vercel.app',
   ])
   if (allowed.has(origin)) {
     res.setHeader('Access-Control-Allow-Origin', origin)
