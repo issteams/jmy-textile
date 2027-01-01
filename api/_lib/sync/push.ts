@@ -1,4 +1,4 @@
-import { sql, requireWorkspace, send, options, bodyOf } from '../_lib/cloud.js'
+import { sql, requireWorkspace, send, options, bodyOf } from '../cloud.js'
 
 const TABLES = new Set(['products','suppliers','customers','sales','purchases','expenses','movements','sale_items','purchase_items','customer_payments','audit_log'])
 const UUID = /^[0-9a-f]{32}$|^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i

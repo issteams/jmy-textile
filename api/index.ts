@@ -1,9 +1,9 @@
 import { handleBusinessApi } from './_lib/business-handler.js'
-import syncClaim from './sync/claim.js'
-import syncInvite from './sync/invite.js'
-import syncPull from './sync/pull.js'
-import syncPush from './sync/push.js'
-import syncStatus from './sync/status.js'
+import syncClaim from './_lib/sync/claim.js'
+import syncInvite from './_lib/sync/invite.js'
+import syncPull from './_lib/sync/pull.js'
+import syncPush from './_lib/sync/push.js'
+import syncStatus from './_lib/sync/status.js'
 
 export default async function handler(req: any, res: any) {
   const raw = req.query?.path

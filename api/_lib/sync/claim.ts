@@ -1,5 +1,5 @@
 import { timingSafeEqual } from 'node:crypto'
-import { sql, userFromRequest, workspaceForUser, send, options, bodyOf } from '../_lib/cloud.js'
+import { sql, userFromRequest, workspaceForUser, send, options, bodyOf } from '../cloud.js'
 
 export default async function handler(req: any, res: any) {
   if (req.method === 'OPTIONS') return options(req, res)
