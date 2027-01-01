@@ -1,6 +1,6 @@
 # JMY Textile OS
 
-A local-first shop management system for JMY Textile. The application is designed to keep core shop operations available on the shop computer without an internet connection. Online hosting and multi-device synchronization are planned separately; they are not required for local operation.
+A local-first shop management system for JMY Textile. The application is designed to keep core shop operations available on the shop computer without an internet connection. A protected read-only web view can display the same authenticated cloud workspace. The desktop application remains offline-first and is the place where shop changes are entered.
 
 ## Current modules
 
@@ -57,7 +57,7 @@ python3 -m py_compile server.py
 
 ## Project status
 
-This is a local-first application with an optional authenticated cloud workspace. The assistant currently uses local business rules and is not a connected generative AI model. When the cloud workspace is configured, local changes are queued in SQLite and synchronized with record-level version checks. The cloud is the shared exchange point; each computer keeps its local database so the shop remains usable offline.
+This is a local-first application with an authenticated shared cloud workspace. The hosted web view is read-only; shop changes are entered on a desktop computer and published with Sync Now. The assistant currently uses local business rules and is not a connected generative AI model. Local changes are queued in SQLite and synchronized with record-level version checks. The cloud is the shared exchange point; each computer keeps its local database so the shop remains usable offline.
 
 
 ## Windows installation
@@ -73,4 +73,4 @@ To build the Windows installer on a Windows developer machine, install Node.js 2
 
 The desktop database remains local and writable while offline. Once a user signs in to the JMY Textile cloud workspace, the Sync Now control pushes pending local records and pulls changes from other connected computers. Background synchronization runs while the app is open and online. Records use stable cross-device IDs and server revisions; simultaneous edits are surfaced for an explicit local-versus-cloud choice rather than silently overwritten.
 
-The first connected computer should perform the initial sync after the workspace owner claims it. That first sync uploads the current local business records to the shared workspace. Other computers should then sign in and sync to download the same workspace. Do not initialize multiple populated computers as independent first devices. CCTV video files remain on the computer that recorded them and are not uploaded by business-data sync.
+The first connected computer should perform the initial sync after the workspace owner claims it. That first sync uploads the current local business records to the shared workspace. Other computers should then sign in and sync to download the same workspace. Do not initialize multiple populated computers as independent first devices. CCTV video files remain on the computer that recorded them and are not uploaded by business-data sync. The hosted web view can be refreshed to see the latest synchronized records. Workspace owners can invite viewer accounts; viewers cannot publish changes.
