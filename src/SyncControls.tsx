@@ -1,13 +1,19 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { authClient } from './auth'
+import { authClient, getAuthToken } from './auth'
 import { claimWorkspace, getCloudWorkspaceStatus, getLocalConflicts, getLocalSyncStatus, resolveLocalConflict, runSync, type LocalSyncStatus } from './sync'
 import './SyncControls.css'
 
 type Props = { onNotify: (message: string) => void }
+const CLOUD_VIEW = typeof window !== 'undefined' && !['localhost','127.0.0.1'].includes(window.location.hostname)
 
 export default function SyncControls({ onNotify }: Props) {
   const [user, setUser] = useState<any>(null)
   const [member, setMember] = useState(false)
+  const [role, setRole] = useState<string | null>(null)
+  const [inviteOpen, setInviteOpen] = useState(false)
+  const [inviteEmail, setInviteEmail] = useState('')
+  const [inviteMessage, setInviteMessage] = useState('')
+  const [inviteBusy, setInviteBusy] = useState(false)
   const [needsClaim, setNeedsClaim] = useState(false)
   const [status, setStatus] = useState<LocalSyncStatus | null>(null)
   const [online, setOnline] = useState(navigator.onLine)
@@ -32,8 +38,10 @@ export default function SyncControls({ onNotify }: Props) {
     try {
       const remote = await getCloudWorkspaceStatus()
       setMember(Boolean(remote.isMember))
+      setRole(remote.role || null)
       setNeedsClaim(Boolean(remote.needsClaim))
-      if (remote.isMember) setNeedsClaim(false)
+      if (remote.isMember) { setNeedsClaim(false); if (CLOUD_VIEW) setAuthOpen(false) }
+      if (CLOUD_VIEW && !remote.isMember) { setAuthOpen(true); setError(remote.needsClaim ? 'Enter the one-time workspace setup code to claim this shop.' : 'This account does not have workspace access yet.') }
     } catch { setMember(false) }
   }, [user])
 
@@ -48,9 +56,9 @@ export default function SyncControls({ onNotify }: Props) {
     const onOffline = () => setOnline(false)
     window.addEventListener('online', onOnline)
     window.addEventListener('offline', onOffline)
-    refreshLocal()
+    if (!CLOUD_VIEW) refreshLocal()
     if (authClient) {
-      authClient.getSession().then((result: any) => setUser(result?.data?.user || null)).catch(() => setUser(null))
+      authClient.getSession().then((result: any) => { const current = result?.data?.user || null; setUser(current); if (CLOUD_VIEW && !current) setAuthOpen(true) }).catch(() => { setUser(null); if (CLOUD_VIEW) setAuthOpen(true) })
     }
     return () => {
       window.removeEventListener('online', onOnline)
@@ -61,7 +69,7 @@ export default function SyncControls({ onNotify }: Props) {
   useEffect(() => { refreshMembership() }, [refreshMembership])
 
   useEffect(() => {
-    if (!user || !member || !online) return
+    if (CLOUD_VIEW || !user || !member || !online) return
     const timer = window.setInterval(async () => {
       if (syncLock.current) return
       syncLock.current = true
@@ -76,6 +84,7 @@ export default function SyncControls({ onNotify }: Props) {
   }, [user, member, online, refreshConflicts])
 
   const syncNow = async () => {
+    if (CLOUD_VIEW) { window.location.reload(); return }
     if (!user) { setAuthOpen(true); return }
     if (!online) { onNotify('Offline. Your changes are safe on this computer and will sync when connection returns.'); return }
     if (!member) { setAuthOpen(true); setError(needsClaim ? 'Enter the workspace setup code to connect this first device.' : 'This account does not have workspace access yet.'); return }
@@ -108,15 +117,17 @@ export default function SyncControls({ onNotify }: Props) {
       const session = await authClient.getSession()
       setUser(session?.data?.user || null)
       const remote = await getCloudWorkspaceStatus()
-      setMember(Boolean(remote.isMember)); setNeedsClaim(Boolean(remote.needsClaim))
+      setMember(Boolean(remote.isMember)); setRole(remote.role || null); setNeedsClaim(Boolean(remote.needsClaim))
       if (remote.isMember) {
         setAuthOpen(false); setPassword(''); setSetupCode('')
+        if (CLOUD_VIEW) { window.location.reload(); return }
         onNotify('Signed in to JMY Textile cloud workspace.')
       } else if (remote.needsClaim) {
         setNeedsClaim(true)
         if (setupCode.trim()) {
           await claimWorkspace(setupCode.trim())
-          setMember(true); setNeedsClaim(false); setAuthOpen(false); setPassword(''); setSetupCode('')
+          setMember(true); setRole('owner'); setNeedsClaim(false); setAuthOpen(false); setPassword(''); setSetupCode('')
+          if (CLOUD_VIEW) { window.location.reload(); return }
           onNotify('JMY Textile workspace connected.')
         } else setError('Account ready. Enter the one-time workspace setup code below to claim the shop.')
       } else setError('This account is not a member of the JMY Textile workspace. Ask the owner for access.')
@@ -128,14 +139,31 @@ export default function SyncControls({ onNotify }: Props) {
     setBusy(true); setError('')
     try {
       await claimWorkspace(setupCode.trim())
-      setMember(true); setNeedsClaim(false); setAuthOpen(false); setPassword(''); setSetupCode('')
+      setMember(true); setRole('owner'); setNeedsClaim(false); setAuthOpen(false); setPassword(''); setSetupCode('')
+      if (CLOUD_VIEW) { window.location.reload(); return }
       onNotify('JMY Textile workspace connected.')
     } catch (e) { setError(e instanceof Error ? e.message : 'Workspace claim failed.') }
     finally { setBusy(false) }
   }
 
   const signOut = async () => {
-    try { await authClient?.signOut() } finally { setUser(null); setMember(false); setNeedsClaim(false); onNotify('Signed out of cloud sync. Local shop mode remains available.') }
+    try { await authClient?.signOut() } catch { /* local state is cleared even if the provider is offline */ }
+    setUser(null); setMember(false); setRole(null); setNeedsClaim(false)
+    if (CLOUD_VIEW) { window.location.reload(); return }
+    onNotify('Signed out of cloud sync. Local shop mode remains available.')
+  }
+
+  const inviteViewer = async (event: React.FormEvent) => {
+    event.preventDefault(); setInviteBusy(true); setInviteMessage('')
+    try {
+      const token = await getAuthToken()
+      const response = await fetch('/api/sync/invite', { method: 'POST', headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: 'Bearer ' + token } : {}) }, body: JSON.stringify({ email: inviteEmail.trim() }) })
+      const data = await response.json()
+      if (!response.ok) throw new Error(data.error || 'Viewer invitation failed.')
+      setInviteMessage('Viewer access granted to ' + data.email + '. They can now sign in to view the workspace.')
+      setInviteEmail('')
+    } catch (e) { setInviteMessage(e instanceof Error ? e.message : 'Viewer invitation failed.') }
+    finally { setInviteBusy(false) }
   }
 
   const chooseConflict = async (item: any, choice: 'local' | 'cloud') => {
@@ -161,15 +189,16 @@ export default function SyncControls({ onNotify }: Props) {
       {user ? <>
         <span className={`sync-indicator ${online ? 'online' : 'offline'}`} title={online ? 'Internet connection available' : 'Offline'}>{online ? 'Online' : 'Offline'}</span>
         <button className="sync-button" onClick={member ? syncNow : () => { setAuthOpen(true); setError(needsClaim ? 'Enter the workspace setup code to connect this first device.' : 'This account needs workspace access.') }} disabled={busy || (member && !online)}>
-          {busy ? 'Working…' : !member ? 'Connect workspace' : status?.conflicts ? `Resolve ${status.conflicts}` : status?.pending ? `Sync ${status.pending}` : 'Sync now'}
+          {busy ? 'Working…' : !member ? 'Connect workspace' : CLOUD_VIEW ? 'Refresh data' : status?.conflicts ? `Resolve ${status.conflicts}` : status?.pending ? `Sync ${status.pending}` : 'Sync now'}
         </button>
+        {CLOUD_VIEW && role === 'owner' && <button className="sync-account" onClick={() => { setInviteOpen(true); setInviteMessage('') }}>Invite viewer</button>}
         <button className="sync-account" title={user.email || 'Signed in'} onClick={signOut}>Sign out</button>
-      </> : <button className="sync-button" onClick={() => { setAuthOpen(true); setError('') }}>Sign in to sync</button>}
+      </> : <button className="sync-button" onClick={() => { setAuthOpen(true); setError('') }}>{CLOUD_VIEW ? 'Sign in to view' : 'Sign in to sync'}</button>}
     </div>
 
     {authOpen && <div className="sync-overlay" onClick={e => { if (e.target === e.currentTarget) setAuthOpen(false) }}>
       <form className="sync-modal" onSubmit={authenticate}>
-        <div className="sync-modal-head"><div><b>JMY Textile Cloud</b><small>One workspace across your shop computers</small></div><button type="button" onClick={() => setAuthOpen(false)}>×</button></div>
+        <div className="sync-modal-head"><div><b>JMY Textile Cloud</b><small>{CLOUD_VIEW ? 'Shared cloud workspace · read-only web view' : 'One workspace across your shop computers'}</small></div><button type="button" onClick={() => setAuthOpen(false)}>×</button></div>
         {!user && <div className="sync-tabs"><button type="button" className={authMode === 'signin' ? 'active' : ''} onClick={() => { setAuthMode('signin'); setError('') }}>Sign in</button><button type="button" className={authMode === 'signup' ? 'active' : ''} onClick={() => { setAuthMode('signup'); setError('') }}>Create account</button></div>}
         {!user ? <>
           {authMode === 'signup' && <label>Your name<input value={name} onChange={e => setName(e.target.value)} required autoComplete="name" placeholder="Shop administrator"/></label>}
@@ -183,6 +212,16 @@ export default function SyncControls({ onNotify }: Props) {
           {user && needsClaim ? <button type="button" className="primary" disabled={busy || !setupCode.trim()} onClick={claim}>{busy ? 'Connecting…' : 'Connect workspace'}</button> : <button className="primary" disabled={busy}>{busy ? 'Please wait…' : authMode === 'signup' ? 'Create account' : 'Sign in'}</button>}
         </div>
         <p className="sync-footnote">Your shop continues working locally when the internet is unavailable.</p>
+      </form>
+    </div>}
+
+    {inviteOpen && <div className="sync-overlay" onClick={e => { if (e.target === e.currentTarget) setInviteOpen(false) }}>
+      <form className="sync-modal" onSubmit={inviteViewer}>
+        <div className="sync-modal-head"><div><b>Invite a viewer</b><small>Give another JMY Textile account read-only access.</small></div><button type="button" onClick={() => setInviteOpen(false)}>×</button></div>
+        <label>Viewer email address<input type="email" value={inviteEmail} onChange={e => setInviteEmail(e.target.value)} required placeholder="viewer@example.com"/></label>
+        <p className="sync-footnote">They must create a JMY Textile account first. Their role will be read-only.</p>
+        {inviteMessage && <p className={inviteMessage.startsWith('Viewer access granted') ? 'sync-success' : 'sync-error'}>{inviteMessage}</p>}
+        <div className="sync-modal-actions"><button type="button" className="secondary" onClick={() => setInviteOpen(false)}>Close</button><button className="primary" disabled={inviteBusy || !inviteEmail.trim()}>{inviteBusy ? 'Inviting…' : 'Grant view access'}</button></div>
       </form>
     </div>}
 

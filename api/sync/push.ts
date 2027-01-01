@@ -8,6 +8,7 @@ export default async function handler(req: any, res: any) {
   if (req.method !== 'POST') return send(req, res, 405, { error: 'Method not allowed.' })
   try {
     const { workspace } = await requireWorkspace(req)
+    if (workspace.role === 'viewer') return send(req, res, 403, { error: 'Viewer accounts cannot publish changes.' })
     const data = bodyOf(req)
     const deviceId = String(data.deviceId || '')
     const deviceName = String(data.deviceName || 'JMY device').slice(0, 100)
@@ -79,6 +80,7 @@ export default async function handler(req: any, res: any) {
           INSERT INTO jmy_sync_events(workspace_id,event_id,table_name,record_uuid,operation,payload,revision,device_id)
           SELECT ${workspace.id}::uuid,c.event_id,u.table_name,u.record_uuid,c.operation,c.payload,u.revision,c.device_id
           FROM upserted u JOIN eligible c USING(table_name,record_uuid)
+          ORDER BY CASE c.table_name WHEN 'products' THEN 0 WHEN 'suppliers' THEN 1 WHEN 'customers' THEN 2 WHEN 'sales' THEN 3 WHEN 'purchases' THEN 4 WHEN 'expenses' THEN 5 WHEN 'movements' THEN 6 WHEN 'sale_items' THEN 7 WHEN 'purchase_items' THEN 8 WHEN 'customer_payments' THEN 9 ELSE 10 END,c.event_id
           RETURNING event_id,table_name,record_uuid,revision,cursor
         ), accepted_rows AS (
           SELECT event_id,table_name,record_uuid,revision,cursor FROM already

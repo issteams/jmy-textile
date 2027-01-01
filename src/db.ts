@@ -1,12 +1,15 @@
+import { getAuthToken } from './auth'
 export type Product={id:number;name:string;category:string;sku:string;qty:number;unit:string;price:number;reorderLevel:number;createdAt:string}
 export type StockMovement={id:number;productId:number;type:'opening'|'purchase'|'sale'|'adjustment';quantity:number;unitCost:number;note:string;createdAt:string}
 const API='/api'
-async function call<T>(path:string,init?:RequestInit):Promise<T>{const r=await fetch(API+path,{...init,headers:{'Content-Type':'application/json',...(init?.headers||{})}});const data=await r.json();if(!r.ok)throw new Error(data.error||'Local database request failed');return data as T}
+const CLOUD_HOST=typeof window!=='undefined'&&!['localhost','127.0.0.1'].includes(window.location.hostname)
+async function authHeaders():Promise<Record<string,string>>{if(!CLOUD_HOST)return {};const token=await getAuthToken().catch(()=>null);return token?{Authorization:`Bearer ${token}`}:{}}
+async function call<T>(path:string,init?:RequestInit):Promise<T>{const headers={...(await authHeaders()),'Content-Type':'application/json',...(init?.headers||{})};const r=await fetch(API+path,{...init,headers});const data=await r.json();if(!r.ok)throw new Error(data.error||'Database request failed');return data as T}
 export const listProducts=()=>call<Product[]>('/products')
 export const listMovements=()=>call<StockMovement[]>('/movements')
 export const addProduct=(p:{name:string;category:string;sku:string;openingQty:number;price:number;reorderLevel:number})=>call<Product>('/products',{method:'POST',body:JSON.stringify(p)})
 export const addMovement=(m:{productId:number;type:'purchase'|'sale'|'adjustment';quantity:number;unitCost?:number;note?:string})=>call<StockMovement>('/movements',{method:'POST',body:JSON.stringify(m)})
-export async function exportBackup(){const r=await fetch(API+'/backup/export');const data=await r.json();if(!r.ok)throw new Error(data.error||'Backup export failed');return new Blob([JSON.stringify(data,null,2)],{type:'application/json'})}
+export async function exportBackup(){const r=await fetch(API+'/backup/export',{headers:await authHeaders()});const data=await r.json();if(!r.ok)throw new Error(data.error||'Backup export failed');return new Blob([JSON.stringify(data,null,2)],{type:'application/json'})}
 export async function importBackup(file:File){return call('/backup/import',{method:'POST',body:await file.text()})}
 export type Sale={id:number;receipt_no:string;customer_name:string;customer_id:number|null;payment_method:string;total:number;paid:number;balance:number;status:string;created_at:string;items:{productId:number;productName:string;quantity:number;unitPrice:number;lineTotal:number}[]}
 export const listSales=()=>call<Sale[]>('/sales')

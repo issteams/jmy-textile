@@ -24,3 +24,5 @@
  .profile{padding-top:8px}
 }
 @media(max-height:820px){.side nav{gap:1px}.side nav .nav{height:28px;min-height:28px;padding-top:0;padding-bottom:0}}
+
+.cloud-view-notice{display:flex;align-items:center;gap:12px;padding:11px 14px;margin:0 0 14px;border:1px solid #e8d9bd;background:#fffaf0;border-radius:8px;color:#785c2e;font-size:11px}.cloud-view-notice b{white-space:nowrap}.cloud-view-notice span{color:#8c7756}@media(max-width:700px){.cloud-view-notice{align-items:flex-start;flex-direction:column;gap:4px}}
