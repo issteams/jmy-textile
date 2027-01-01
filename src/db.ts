@@ -1,6 +1,6 @@
 export type Product={id:number;name:string;category:string;sku:string;qty:number;unit:string;price:number;reorderLevel:number;createdAt:string}
 export type StockMovement={id:number;productId:number;type:'opening'|'purchase'|'sale'|'adjustment';quantity:number;unitCost:number;note:string;createdAt:string}
-const API='http://127.0.0.1:8787/api'
+const API='/api'
 async function call<T>(path:string,init?:RequestInit):Promise<T>{const r=await fetch(API+path,{...init,headers:{'Content-Type':'application/json',...(init?.headers||{})}});const data=await r.json();if(!r.ok)throw new Error(data.error||'Local database request failed');return data as T}
 export const listProducts=()=>call<Product[]>('/products')
 export const listMovements=()=>call<StockMovement[]>('/movements')
