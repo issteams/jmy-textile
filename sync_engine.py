@@ -1,238 +1,246 @@
-ôYà›]ZYŸ^ä
-HOà›éÇàô]\õàõ›Ÿ\ä^
-ò[ô€XõÿäMäJJHÇÇÇôYà[ö]X[^ôW‹ﬁ[ò €€õôX›
-HOàõ€ôNÇà⁄]€€õôX›
+"""Offline-first, record-level synchronization for JMY Textile OS."""
+from __future__ import annotations
+import json
+import uuid
+from typing import Any
 
-H\»ŒÇàÀô^X›]\ÿ‹ö\
-	……¬à‘ëPUHPìHQàì’VT’»ﬁ[ò◊€Y]JŸ^HVíSPTñH—VKò[YHVì’ïS
-N¬à‘ëPUHPìHQàì’VT’»ﬁ[ò◊‹›]JXõW€ò[YHVì’ïSôX€‹ô›]ZYVì’ïSŸ\ùô\ó‹ô]ö\⁄[€àSïQ—Tàì’ïSQêUS\›‹ﬁ[òŸYÿ]VíSPTñH—VJXõW€ò[YKôX€‹ô›]ZY
-JN¬à‘ëPUHPìHQàì’VT’»ﬁ[ò◊€›]õﬁ
-XõW€ò[YHVì’ïSôX€‹ô›]ZYVì’ïS‹\ò][€àVì’ïS“P“ ‹\ò][€àSà
-	›\Ÿ\ù	À	Ÿ[]I JK]ô[ù⁄YVì’ïS⁄[ôŸYÿ]Vì’ïSQêUS’TîëSï’SQT’STíSPTñH—VJXõW€ò[YKôX€‹ô›]ZY
-JN¬à‘ëPUHPìHQàì’VT’»ﬁ[ò◊ÿ€€ôõX› XõW€ò[YHVì’ïSôX€‹ô›]ZYVì’ïSÿÿ[‹^[ÿYV€›Y‹^[ÿYV€›Y‹ô]ö\⁄[€àSïQ—Tàì’ïS\]Yÿ]Vì’ïSQêUS’TîëSï’SQT’STíSPTñH—VJXõW€ò[YKôX€‹ô›]ZY
-JN¬à	…… BàÀô^X›]JíSî—Tï‘àQ”ì‘ëHSï»ﬁ[ò◊€Y]JŸ^Kò[YJHêSQT 	Ÿ]öXŸW⁄Y	À Hã
-]ZYù]ZY
+TABLES = (
+    'products', 'suppliers', 'customers', 'sales', 'purchases', 'expenses',
+    'movements', 'sale_items', 'purchase_items', 'customer_payments', 'audit_log',
+)
+ORDER = {name: index for index, name in enumerate(TABLES)}
+FK_MAP = {
+    'sales': {'customer_id': ('customers', 'customer_sync_uuid')},
+    'purchases': {'supplier_id': ('suppliers', 'supplier_sync_uuid')},
+    'movements': {'product_id': ('products', 'product_sync_uuid')},
+    'sale_items': {'sale_id': ('sales', 'sale_sync_uuid'), 'product_id': ('products', 'product_sync_uuid')},
+    'purchase_items': {'purchase_id': ('purchases', 'purchase_sync_uuid'), 'product_id': ('products', 'product_sync_uuid')},
+    'customer_payments': {'customer_id': ('customers', 'customer_sync_uuid'), 'sale_id': ('sales', 'sale_sync_uuid')},
+}
+AUDIT_TRIGGERS = {
+    'audit_product_insert': "CREATE TRIGGER audit_product_insert AFTER INSERT ON products WHEN COALESCE((SELECT value FROM sync_meta WHERE key='applying'),'0')='0' BEGIN INSERT INTO audit_log(action,entity_type,entity_id,description) VALUES('created','product',NEW.id,'Product added: '||NEW.name); END",
+    'audit_customer_insert': "CREATE TRIGGER audit_customer_insert AFTER INSERT ON customers WHEN COALESCE((SELECT value FROM sync_meta WHERE key='applying'),'0')='0' BEGIN INSERT INTO audit_log(action,entity_type,entity_id,description) VALUES('created','customer',NEW.id,'Customer registered: '||NEW.name); END",
+    'audit_supplier_insert': "CREATE TRIGGER audit_supplier_insert AFTER INSERT ON suppliers WHEN COALESCE((SELECT value FROM sync_meta WHERE key='applying'),'0')='0' BEGIN INSERT INTO audit_log(action,entity_type,entity_id,description) VALUES('created','supplier',NEW.id,'Supplier registered: '||NEW.name); END",
+    'audit_sale_insert': "CREATE TRIGGER audit_sale_insert AFTER INSERT ON sales WHEN COALESCE((SELECT value FROM sync_meta WHERE key='applying'),'0')='0' BEGIN INSERT INTO audit_log(action,entity_type,entity_id,description) VALUES('recorded','sale',NEW.id,'Sale '||NEW.receipt_no||' ¬∑ '||NEW.total); END",
+    'audit_purchase_insert': "CREATE TRIGGER audit_purchase_insert AFTER INSERT ON purchases WHEN COALESCE((SELECT value FROM sync_meta WHERE key='applying'),'0')='0' BEGIN INSERT INTO audit_log(action,entity_type,entity_id,description) VALUES('recorded','purchase',NEW.id,'Purchase '||NEW.reference||' ¬∑ '||NEW.total); END",
+    'audit_expense_insert': "CREATE TRIGGER audit_expense_insert AFTER INSERT ON expenses WHEN COALESCE((SELECT value FROM sync_meta WHERE key='applying'),'0')='0' BEGIN INSERT INTO audit_log(action,entity_type,entity_id,description) VALUES('recorded','expense',NEW.id,'Expense: '||NEW.category||' ¬∑ '||NEW.amount); END",
+    'audit_payment_insert': "CREATE TRIGGER audit_payment_insert AFTER INSERT ON customer_payments WHEN COALESCE((SELECT value FROM sync_meta WHERE key='applying'),'0')='0' BEGIN INSERT INTO audit_log(action,entity_type,entity_id,description) VALUES('payment','customer payment',NEW.id,'Customer payment ¬∑ '||NEW.amount); END",
+    'audit_sale_payment': "CREATE TRIGGER audit_sale_payment AFTER UPDATE OF paid,balance ON sales WHEN COALESCE((SELECT value FROM sync_meta WHERE key='applying'),'0')='0' AND (OLD.paid<>NEW.paid OR OLD.balance<>NEW.balance) BEGIN INSERT INTO audit_log(action,entity_type,entity_id,description) VALUES('updated','sale',NEW.id,'Payment updated ¬∑ paid '||NEW.paid||' ¬∑ balance '||NEW.balance); END",
+    'audit_movement_insert': "CREATE TRIGGER audit_movement_insert AFTER INSERT ON movements WHEN COALESCE((SELECT value FROM sync_meta WHERE key='applying'),'0')='0' BEGIN INSERT INTO audit_log(action,entity_type,entity_id,description) VALUES('stock movement',NEW.type,NEW.id,'Product #'||NEW.product_id||' ¬∑ quantity '||NEW.quantity||' ¬∑ '||NEW.note); END",
+}
 
-Kö^
-JBàÀô^X›]JíSî—Tï‘àQ”ì‘ëHSï»ﬁ[ò◊€Y]JŸ^Kò[YJHêSQT 	ÿ\Z[ô…À	Ã	 HäBàÀô^X›]JíSî—Tï‘àQ”ì‘ëHSï»ﬁ[ò◊€Y]JŸ^Kò[YJHêSQT 	ÿ›\ú€‹âÀ	Ã	 HäBàÀô^X›]JíSî—Tï‘àQ”ì‘ëHSï»ﬁ[ò◊€Y]JŸ^Kò[YJHêSQT 	€\›‹ﬁ[ò◊ÿ]	À	… HäBàÀô^X›]JíSî—Tï‘àQ”ì‘ëHSï»ﬁ[ò◊€Y]JŸ^Kò[YJHêSQT 	⁄[ö]X[ÿòX⁄Ÿö[ÿ€€\]IÀ	Ã	 HäBàõ‹àXõH[àPìTŒÇà€€[[ú»Hﬁ…€ò[YI◊Hõ‹à[àÀô^X›]Jâ‘êQ”PHXõW⁄[ôõ ›Xõ_JI _BàYà	‹ﬁ[ò◊›]ZY	»õ›[à€€[[úŒÇàÀô^X›]Jâ–STàPìH›Xõ_HQ””SSàﬁ[ò◊›]ZYV	 Bàõ›‹»HÀô^X›]Jâ‘—SP’Yîì”H›Xõ_H“TëHﬁ[ò◊›]ZYT»ïS‘àﬁ[ò◊›]ZYW	◊	… Kôô]⁄[
 
-Bàõ‹à][H[àõ›‹ŒÇàÀô^X›]Jâ’TUH›Xõ_H—Uﬁ[ò◊›]ZYO»“TëHYO…À
-]ZYù]ZY
+def _uuid_expr() -> str:
+    return "lower(hex(randomblob(16)))"
 
-Kö^][V…⁄Y	◊JJBàÀô^X›]Jâ–‘ëPUHSíTUQHSëVQàì’VT’»Yﬁ›Xõ_W‹ﬁ[ò◊›]ZY”à›Xõ_Jﬁ[ò◊›]ZY
-I BàÀô^X›]Jâ—ì‘íQ——TàQàVT’»ﬁ[ò◊ÿ\‹⁄Y€óﬁ›Xõ_I BàÀô^X›]Jâ……–‘ëPUHíQ——Tàﬁ[ò◊ÿ\‹⁄Y€óﬁ›Xõ_HQïTàSî—Tï”à›Xõ_Bà“SàëUÀúﬁ[ò◊›]ZYT»ïS‘àëUÀúﬁ[ò◊›]ZYI…¬àëQ“SàTUH›Xõ_H—Uﬁ[ò◊›]ZY^◊›]ZYŸ^ä
-_H“TëHYSëUÀöY»Së	…… Bàõ‹àX›[€ãôYà[à
 
-	⁄[úŸ\ù	À	”ëU… K
-	›\]IÀ	”ëU… K
-	Ÿ[]IÀ	””	 JNÇàöYŸŸ\àHâ‹ﬁ[ò◊€›]õﬁﬁ›Xõ_WﬁÿX›[€üI¬àÀô^X›]Jâ—ì‘íQ——TàQàVT’»›öYŸŸ\üI Bà‹H	Ÿ[]I»YàX›[€àOH	Ÿ[]I»[ŸH	›\Ÿ\ù	¬àÀô^X›]Jâ……–‘ëPUHíQ——Tà›öYŸŸ\üHQïTàÿX›[€ãù\\ä
-_H”à›Xõ_Bà“Sà”–ST–—J
-—SP’ò[YHîì”Hﬁ[ò◊€Y]H“TëHŸ^OIÿ\Z[ô… K	Ã	 OIÃ	¬àSë‹ôYüKúﬁ[ò◊›]ZYT»ì’ïSSë‹ôYüKúﬁ[ò◊›]ZYOI…¬àëQ“SàSî—TïSï»ﬁ[ò◊€›]õﬁ
-XõW€ò[YKôX€‹ô›]ZY‹\ò][€ã]ô[ù⁄Y⁄[ôŸYÿ]
-BàêSQT 	ﬁ›Xõ_IÀ‹ôYüKúﬁ[ò◊›]ZY	ﬁ€‹IÀ◊›]ZYŸ^ä
-_K’TîëSï’SQT’ST
-Bà”à””ëìP’
-XõW€ò[YKôX€‹ô›]ZY
-H»TUH—U‹\ò][€èY^€YYõ‹\ò][€ã]ô[ù⁄YY^€YYô]ô[ù⁄Y⁄[ôŸYÿ]P’TîëSï’SQT’ST»Së	…… BàYàÀô^X›]Jî—SP’ò[YHîì”Hﬁ[ò◊€Y]H“TëHŸ^OI⁄[ö]X[ÿòX⁄Ÿö[ÿ€€\]I»äKôô]⁄€ôJ
-V…›ò[YI◊HOH	ÃIŒÇàõ‹àXõH[àPìTŒÇàÀô^X›]JàíSî—Tï‘àQ”ì‘ëHSï»ﬁ[ò◊€›]õﬁ
-XõW€ò[YKôX€‹ô›]ZY‹\ò][€ã]ô[ù⁄Y
-H—SP’	ﬁ›Xõ_IÀﬁ[ò◊›]ZY	›\Ÿ\ù	À◊›]ZYŸ^ä
-_Hîì”H›Xõ_H“TëHﬁ[ò◊›]ZYT»ì’ïSSëﬁ[ò◊›]ZYOI…»äBàÀô^X›]JïTUHﬁ[ò◊€Y]H—Uò[YOIÃI»“TëHŸ^OI⁄[ö]X[ÿòX⁄Ÿö[ÿ€€\]I»äBàõ‹àò[YK›][Y[ù[àUQU’íQ——TîÀö][\ 
-NÇàÀô^X›]Jâ—ì‘íQ——TàQàVT’»€ò[Y_I BàÀô^X›]J›][Y[ù
-BÇÇôYàŸ]öXŸW⁄Y
- HOà›éÇàô]\õàÀô^X›]Jî—SP’ò[YHîì”Hﬁ[ò◊€Y]H“TëHŸ^OIŸ]öXŸW⁄Y	»äKôô]⁄€ôJ
-V…›ò[YI◊BÇÇôYàŸ]‹›]\ €€õôX›
-HOàX›‹›ã[ûWNÇà⁄]€€õôX›
+def initialize_sync(connect) -> None:
+    with connect() as c:
+        c.executescript('''
+        CREATE TABLE IF NOT EXISTS sync_meta(key TEXT PRIMARY KEY,value TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS sync_state(table_name TEXT NOT NULL,record_uuid TEXT NOT NULL,server_revision INTEGER NOT NULL DEFAULT 0,last_synced_at TEXT,PRIMARY KEY(table_name,record_uuid));
+        CREATE TABLE IF NOT EXISTS sync_outbox(table_name TEXT NOT NULL,record_uuid TEXT NOT NULL,operation TEXT NOT NULL CHECK(operation IN ('upsert','delete')),event_id TEXT NOT NULL,changed_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,PRIMARY KEY(table_name,record_uuid));
+        CREATE TABLE IF NOT EXISTS sync_conflicts(table_name TEXT NOT NULL,record_uuid TEXT NOT NULL,local_payload TEXT,cloud_payload TEXT,cloud_revision INTEGER NOT NULL,updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,PRIMARY KEY(table_name,record_uuid));
+        ''')
+        c.execute("INSERT OR IGNORE INTO sync_meta(key,value) VALUES('device_id',?)", (uuid.uuid4().hex,))
+        c.execute("INSERT OR IGNORE INTO sync_meta(key,value) VALUES('applying','0')")
+        c.execute("INSERT OR IGNORE INTO sync_meta(key,value) VALUES('cursor','0')")
+        c.execute("INSERT OR IGNORE INTO sync_meta(key,value) VALUES('last_sync_at','')")
+        c.execute("INSERT OR IGNORE INTO sync_meta(key,value) VALUES('initial_backfill_complete','0')")
+        for table in TABLES:
+            columns = {x['name'] for x in c.execute(f'PRAGMA table_info({table})')}
+            if 'sync_uuid' not in columns:
+                c.execute(f'ALTER TABLE {table} ADD COLUMN sync_uuid TEXT')
+            rows = c.execute(f'SELECT id FROM {table} WHERE sync_uuid IS NULL OR sync_uuid=\'\'').fetchall()
+            for item in rows:
+                c.execute(f'UPDATE {table} SET sync_uuid=? WHERE id=?', (uuid.uuid4().hex, item['id']))
+            c.execute(f'CREATE UNIQUE INDEX IF NOT EXISTS idx_{table}_sync_uuid ON {table}(sync_uuid)')
+            c.execute(f'DROP TRIGGER IF EXISTS sync_assign_{table}')
+            c.execute(f'''CREATE TRIGGER sync_assign_{table} AFTER INSERT ON {table}
+                WHEN NEW.sync_uuid IS NULL OR NEW.sync_uuid=''
+                BEGIN UPDATE {table} SET sync_uuid={_uuid_expr()} WHERE id=NEW.id; END''')
+            for action, ref in (('insert','NEW'),('update','NEW'),('delete','OLD')):
+                trigger = f'sync_outbox_{table}_{action}'
+                c.execute(f'DROP TRIGGER IF EXISTS {trigger}')
+                op = 'delete' if action == 'delete' else 'upsert'
+                c.execute(f'''CREATE TRIGGER {trigger} AFTER {action.upper()} ON {table}
+                    WHEN COALESCE((SELECT value FROM sync_meta WHERE key='applying'),'0')='0'
+                    AND {ref}.sync_uuid IS NOT NULL AND {ref}.sync_uuid!=''
+                    BEGIN INSERT INTO sync_outbox(table_name,record_uuid,operation,event_id,changed_at)
+                    VALUES('{table}',{ref}.sync_uuid,'{op}',{_uuid_expr()},CURRENT_TIMESTAMP)
+                    ON CONFLICT(table_name,record_uuid) DO UPDATE SET operation=excluded.operation,event_id=excluded.event_id,changed_at=CURRENT_TIMESTAMP; END''')
+        if c.execute("SELECT value FROM sync_meta WHERE key='initial_backfill_complete'").fetchone()['value'] != '1':
+            for table in TABLES:
+                c.execute(f"INSERT OR IGNORE INTO sync_outbox(table_name,record_uuid,operation,event_id) SELECT '{table}',sync_uuid,'upsert',{_uuid_expr()} FROM {table} WHERE sync_uuid IS NOT NULL AND sync_uuid!=''")
+            c.execute("UPDATE sync_meta SET value='1' WHERE key='initial_backfill_complete'")
+        for name, statement in AUDIT_TRIGGERS.items():
+            c.execute(f'DROP TRIGGER IF EXISTS {name}')
+            c.execute(statement)
 
-H\»ŒÇàô]\õà¬à	Ÿ]öXŸRY	ŒàŸ]öXŸW⁄Y
- Kà	‹[ô[ô…ŒàÀô^X›]J	‘—SP’”’Sï
 
-äHîì”Hﬁ[ò◊€›]õﬁ	 Kôô]⁄€ôJ
-VÃKà	ÿ€€ôõX›…ŒàÀô^X›]J	‘—SP’”’Sï
+def _device_id(c) -> str:
+    return c.execute("SELECT value FROM sync_meta WHERE key='device_id'").fetchone()['value']
 
-äHîì”Hﬁ[ò◊ÿ€€ôõX›… Kôô]⁄€ôJ
-VÃKà	ÿ›\ú€‹âŒà[ù
-Àô^X›]Jî—SP’ò[YHîì”Hﬁ[ò◊€Y]H“TëHŸ^OIÿ›\ú€‹â»äKôô]⁄€ôJ
-V…›ò[YI◊JKà	€\›ﬁ[ò–]	ŒàÀô^X›]Jî—SP’ò[YHîì”Hﬁ[ò◊€Y]H“TëHŸ^OI€\›‹ﬁ[ò◊ÿ]	»äKôô]⁄€ôJ
-V…›ò[YI◊H‹àõ€ôKàBÇÇôYàŸ[ò€ŸW‹õ› ÀXõNà›ãôX€‹ô›]ZYà›äHOàX›‹›ã[ûWHõ€ôNÇà][HHÀô^X›]Jâ‘—SP’
-àîì”H›Xõ_H“TëHﬁ[ò◊›]ZYO…À
-ôX€‹ô›]ZY
-JKôô]⁄€ôJ
-BàYàõ›][NÇàô]\õàõ€ôBà^[ÿYHX›
-][JBà^[ÿYú‹
-	⁄Y	Àõ€ôJBàõ‹àöÀ
-\ô[ù›]⁄Ÿ^JH[àí◊”PTôŸ]
-XõKﬂJKö][\ 
-NÇàÿÿ[⁄YH^[ÿYú‹
-öÀõ€ôJBà\ô[ù›]ZYHõ€ôBàYàÿÿ[⁄Y\»õ›õ€ôNÇàõ›[ôHÀô^X›]Jâ‘—SP’ﬁ[ò◊›]ZYîì”H‹\ô[ùH“TëHYO…À
-ÿÿ[⁄Y
-JKôô]⁄€ôJ
-BàYàõ›[ôÇà\ô[ù›]ZYHõ›[ô…‹ﬁ[ò◊›]ZY	◊Bà^[ÿY€›]⁄Ÿ^WHH\ô[ù›]ZYàô]\õà^[ÿYÇÇôYàŸ]ÿ⁄[ôŸ\ €€õôX›[Z]à[ùHçL
-HOàX›‹›ã[ûWNÇà[Z]HX^
-KZ[ä[ù
-[Z]
-KL
-JBà⁄]€€õôX›
 
-H\»ŒÇà]öXŸHHŸ]öXŸW⁄Y
- Bàõ›‹»HÀô^X›]J	‘—SP’
-àîì”Hﬁ[ò◊€›]õﬁ‘ëTàñH–T—HXõW€ò[YH	 »	»	Àöõ⁄[äàï“Sà	ﬁ›I»Sà⁄_Hàõ‹àK[à[ù[Y\ò]JPìT JH
-»	»S—HNHSë⁄[ôŸYÿ]SRU…À
-[Z]
-JKôô]⁄[
+def get_status(connect) -> dict[str, Any]:
+    with connect() as c:
+        return {
+            'deviceId': _device_id(c),
+            'pending': c.execute('SELECT COUNT(*) FROM sync_outbox').fetchone()[0],
+            'conflicts': c.execute('SELECT COUNT(*) FROM sync_conflicts').fetchone()[0],
+            'cursor': int(c.execute("SELECT value FROM sync_meta WHERE key='cursor'").fetchone()['value']),
+            'lastSyncAt': c.execute("SELECT value FROM sync_meta WHERE key='last_sync_at'").fetchone()['value'] or None,
+        }
 
-Bà⁄[ôŸ\»H◊Bàõ‹à][H[àõ›‹ŒÇàXõHH][V…›XõW€ò[YI◊Bà^[ÿYHŸ[ò€ŸW‹õ› ÀXõK][V…‹ôX€‹ô›]ZY	◊JHYà][V…€‹\ò][€â◊HOH	›\Ÿ\ù	»[ŸHõ€ôBà›]HHÀô^X›]J	‘—SP’Ÿ\ùô\ó‹ô]ö\⁄[€àîì”Hﬁ[ò◊‹›]H“TëHXõW€ò[YOO»SëôX€‹ô›]ZYO…À
-XõK][V…‹ôX€‹ô›]ZY	◊JJKôô]⁄€ôJ
-Bà⁄[ôŸ\Àò\[ô
-…Ÿ]ô[ùY	Œö][V…Ÿ]ô[ù⁄Y	◊K	›XõSò[YIŒùXõK	‹ôX€‹ô]ZY	Œö][V…‹ôX€‹ô›]ZY	◊K	€‹\ò][€âŒö][V…€‹\ò][€â◊K	ÿò\ŸTô]ö\⁄[€âŒú›]V…‹Ÿ\ùô\ó‹ô]ö\⁄[€â◊HYà›]H[ŸH	‹^[ÿY	Œú^[ÿY	Ÿ]öXŸRY	Œô]öXŸ_JBàô]\õà…Ÿ]öXŸRY	Œô]öXŸK	ÿ⁄[ôŸ\…Œò⁄[ôŸ\À	‹ô[XZ[ö[ô…ŒõX^
-Àô^X›]J	‘—SP’”’Sï
 
-äHîì”Hﬁ[ò◊€›]õﬁ	 Kôô]⁄€ôJ
-VÃK[[ä⁄[ôŸ\ J_BÇÇôYàX⁄€õ›€YŸJ€€õôX›XÿŸ\Yà\›ŸX›‹›ã[ûWWJHOàX›‹›ã[ûWNÇà⁄]€€õôX›
+def _encode_row(c, table: str, record_uuid: str) -> dict[str, Any] | None:
+    item = c.execute(f'SELECT * FROM {table} WHERE sync_uuid=?', (record_uuid,)).fetchone()
+    if not item:
+        return None
+    payload = dict(item)
+    payload.pop('id', None)
+    for fk, (parent, out_key) in FK_MAP.get(table, {}).items():
+        local_id = payload.pop(fk, None)
+        parent_uuid = None
+        if local_id is not None:
+            found = c.execute(f'SELECT sync_uuid FROM {parent} WHERE id=?', (local_id,)).fetchone()
+            if found:
+                parent_uuid = found['sync_uuid']
+        payload[out_key] = parent_uuid
+    return payload
 
-H\»ŒÇàõ‹à][H[àXÿŸ\YÇàXõOZ][KôŸ]
-	›XõSò[YI N»ôX€‹ô›]ZY\›ä][KôŸ]
-	‹ôX€‹ô]ZY	 H‹à	… Kúô\XŸJ	ÀIÀ	… Kõ›Ÿ\ä
-N»]ô[ù⁄Y\›ä][KôŸ]
-	Ÿ]ô[ùY	 H‹à	… Kúô\XŸJ	ÀIÀ	… Kõ›Ÿ\ä
-N»ô]ö\⁄[€èZ[ù
-][KôŸ]
-	‹ô]ö\⁄[€âÀ
-JBàYàXõHõ›[àPìT»‹àõ›ôX€‹ô›]ZY‹àô]ö\⁄[€àNÇà€€ù[ùYBàÀô^X›]J	“Sî—TïSï»ﬁ[ò◊‹›]JXõW€ò[YKôX€‹ô›]ZYŸ\ùô\ó‹ô]ö\⁄[€ã\›‹ﬁ[òŸYÿ]
-HêSQT ÀÀÀ’TîëSï’SQT’ST
-H”à””ëìP’
-XõW€ò[YKôX€‹ô›]ZY
-H»TUH—UŸ\ùô\ó‹ô]ö\⁄[€èY^€YYúŸ\ùô\ó‹ô]ö\⁄[€ã\›‹ﬁ[òŸYÿ]P’TîëSï’SQT’ST	À
-XõKôX€‹ô›]ZYô]ö\⁄[€äJBàÀô^X›]J	—SUHîì”Hﬁ[ò◊€›]õﬁ“TëHXõW€ò[YOO»SëôX€‹ô›]ZYO»Së]ô[ù⁄YO…À
-XõKôX€‹ô›]ZY]ô[ù⁄Y
-JBàô]\õà…ÿX⁄€õ›€YŸY	Œõ[äXÿŸ\Y
-K	‹›]\…ŒôŸ]‹›]\ €€õôX›
-_BÇÇôYà€ÿÿ[⁄Y
-ÀXõNà›ãﬁ[ò◊›]ZYà›àõ€ôJHOà[ùõ€ôNÇàYàõ›ﬁ[ò◊›]ZYÇàô]\õàõ€ôBàõ›[ôXÀô^X›]Jâ‘—SP’Yîì”H›Xõ_H“TëHﬁ[ò◊›]ZYO…À
-ﬁ[ò◊›]ZY
-JKôô]⁄€ôJ
-BàYàõ›õ›[ôÇàòZ\ŸHò[YQ\úõ‹äâ”Z\‹⁄[ô»[öŸY›Xõ_HôX€‹ô\ö[ô»ﬁ[ò⁄õ€ö^ò][€ãâ Bàô]\õà[ù
-õ›[ô…⁄Y	◊JBÇÇôYàÿ\W€€ôJÀ]ô[ùàX›‹›ã[ûWJHOàõ€ôNÇàXõOY]ô[ùôŸ]
-	›XõSò[YI H‹à]ô[ùôŸ]
-	›XõW€ò[YI BàôX€‹ô›]ZY\›ä]ô[ùôŸ]
-	‹ôX€‹ô]ZY	 H‹à]ô[ùôŸ]
-	‹ôX€‹ô›]ZY	 H‹à	… Kúô\XŸJ	ÀIÀ	… Kõ›Ÿ\ä
-Bà‹\ò][€èY]ô[ùôŸ]
-	€‹\ò][€â BàYàXõHõ›[àPìT»‹àõ›ôX€‹ô›]ZY‹à‹\ò][€àõ›[à
-	›\Ÿ\ù	À	Ÿ[]I NÇàòZ\ŸHò[YQ\úõ‹ä	’[ú›\‹ùYﬁ[ò⁄õ€ö^ò][€à]ô[ùâ BàYà‹\ò][€àOH	Ÿ[]IŒÇàÀô^X›]Jâ—SUHîì”H›Xõ_H“TëHﬁ[ò◊›]ZYO…À
-ôX€‹ô›]ZY
-JBà[ŸNÇà^[ÿYY]ô[ùôŸ]
-	‹^[ÿY	 H‹àﬂBàYà\⁄[ú›[òŸJ^[ÿY›äNà^[ÿYZú€€ãõÿY ^[ÿY
-Bà]OYX›
-^[ÿY
-N»]V…‹ﬁ[ò◊›]ZY	◊O\ôX€‹ô›]ZY»]Kú‹
-	⁄Y	Àõ€ôJBàõ‹àöÀ
-\ô[ùô[[›W⁄Ÿ^JH[àí◊”PTôŸ]
-XõKﬂJKö][\ 
-NÇàô[[›W›]ZYY]Kú‹
-ô[[›W⁄Ÿ^Kõ€ôJBà]VŸö◊OW€ÿÿ[⁄Y
-À\ô[ùô[[›W›]ZY
-Bà[›ŸY^ﬁ…€ò[YI◊Hõ‹à[àÀô^X›]Jâ‘êQ”PHXõW⁄[ôõ ›Xõ_JI _HH…⁄Y	ﬂBàYà[ûJŸ^Hõ›[à[›ŸYõ‹àŸ^H[à]JNÇàòZ\ŸHò[YQ\úõ‹äâ’[ú›\‹ùYöY[»[àﬁ[ò⁄õ€ö^ôY›Xõ_HôX€‹ôâ Bà^\›[ôœXÀô^X›]Jâ‘—SP’Yîì”H›Xõ_H“TëHﬁ[ò◊›]ZYO…À
-ôX€‹ô›]ZY
-JKôô]⁄€ôJ
-Bà€€[[úœ[\›
-]KöŸ^\ 
-JBàYà^\›[ôŒÇà\‹⁄Y€õY[ùœIÀ	Àöõ⁄[äâﬁ⁄Ÿ^_OO…»õ‹àŸ^H[à€€[[ú»YàŸ^HOI‹ﬁ[ò◊›]ZY	 Bàò[Y\œVŸ]V⁄Ÿ^WHõ‹àŸ^H[à€€[[ú»YàŸ^HOI‹ﬁ[ò◊›]ZY	◊J÷‹ôX€‹ô›]ZYBàYà\‹⁄Y€õY[ùŒàÀô^X›]Jâ’TUH›Xõ_H—Uÿ\‹⁄Y€õY[ùﬂH“TëHﬁ[ò◊›]ZYO…Àò[Y\ Bà[ŸNÇàÀô^X›]Jâ“Sî—TïSï»›Xõ_J…À	Àöõ⁄[ä€€[[ú _JHêSQT …À	Àöõ⁄[ä	œ…»õ‹à»[à€€[[ú _JIÀŸ]V⁄◊Hõ‹à»[à€€[[ú◊JBàô]ö\⁄[€èZ[ù
-]ô[ùôŸ]
-	‹ô]ö\⁄[€â H‹à
-BàÀô^X›]J	“Sî—TïSï»ﬁ[ò◊‹›]JXõW€ò[YKôX€‹ô›]ZYŸ\ùô\ó‹ô]ö\⁄[€ã\›‹ﬁ[òŸYÿ]
-HêSQT ÀÀÀ’TîëSï’SQT’ST
-H”à””ëìP’
-XõW€ò[YKôX€‹ô›]ZY
-H»TUH—UŸ\ùô\ó‹ô]ö\⁄[€èY^€YYúŸ\ùô\ó‹ô]ö\⁄[€ã\›‹ﬁ[òŸYÿ]P’TîëSï’SQT’ST	À
-XõKôX€‹ô›]ZYô]ö\⁄[€äJBàÀô^X›]J	—SUHîì”Hﬁ[ò◊€›]õﬁ“TëHXõW€ò[YOO»SëôX€‹ô›]ZYO…À
-XõKôX€‹ô›]ZY
-JBàÀô^X›]J	—SUHîì”Hﬁ[ò◊ÿ€€ôõX›»“TëHXõW€ò[YOO»SëôX€‹ô›]ZYO…À
-XõKôX€‹ô›]ZY
-JBÇÇôYà\WŸ]ô[ù €€õôX›]ô[ùŒà\›ŸX›‹›ã[ûWWKô^ÿ›\ú€‹éà[ùõ€ôHHõ€ôJHOàX›‹›ã[ûWNÇà\YYLà⁄]€€õôX›
 
-H\»ŒÇàÀô^X›]J	–ëQ“SàSSQQPUI Bà]öXŸOWŸ]öXŸW⁄Y
- BàÀô^X›]JïTUHﬁ[ò◊€Y]H—Uò[YOIÃI»“TëHŸ^OIÿ\Z[ô…»äBàûNÇàõ‹à]ô[ù[à]ô[ùŒÇàXõOY]ô[ùôŸ]
-	›XõSò[YI H‹à]ô[ùôŸ]
-	›XõW€ò[YI BàôX€‹ô›]ZY\›ä]ô[ùôŸ]
-	‹ôX€‹ô]ZY	 H‹à]ô[ùôŸ]
-	‹ôX€‹ô›]ZY	 H‹à	… Kúô\XŸJ	ÀIÀ	… Kõ›Ÿ\ä
-BàYà]ô[ùôŸ]
-	Ÿ]öXŸRY	 HOH]öXŸH‹à]ô[ùôŸ]
-	Ÿ]öXŸW⁄Y	 HOH]öXŸNÇàÀô^X›]J	“Sî—TïSï»ﬁ[ò◊‹›]JXõW€ò[YKôX€‹ô›]ZYŸ\ùô\ó‹ô]ö\⁄[€ã\›‹ﬁ[òŸYÿ]
-HêSQT ÀÀÀ’TîëSï’SQT’ST
-H”à””ëìP’
-XõW€ò[YKôX€‹ô›]ZY
-H»TUH—UŸ\ùô\ó‹ô]ö\⁄[€èY^€YYúŸ\ùô\ó‹ô]ö\⁄[€ã\›‹ﬁ[òŸYÿ]P’TîëSï’SQT’ST	À
-XõKôX€‹ô›]ZY[ù
-]ô[ùôŸ]
-	‹ô]ö\⁄[€â H‹à
-JJBà[ŸNÇà[ô[ôœXÀô^X›]J	‘—SP’Hîì”Hﬁ[ò◊€›]õﬁ“TëHXõW€ò[YOO»SëôX€‹ô›]ZYO…À
-XõKôX€‹ô›]ZY
-JKôô]⁄€ôJ
-BàYà[ô[ôŒÇàòZ\ŸHò[YQ\úõ‹ä	’\»ôX€‹ô\»ÿÿ[⁄[ôŸ\»]]\›ôH\⁄Y‹àô\€€ôYôYõ‹ôH€›Y⁄[ôŸ\»ÿ[àôH\YYâ Bàÿ\W€€ôJÀ]ô[ù
-N»\YY
-œLBà›\ú€‹èZ[ù
-]ô[ùôŸ]
-	ÿ›\ú€‹â H‹à
-BàYà›\ú€‹éÇàÀô^X›]JïTUHﬁ[ò◊€Y]H—Uò[YOO»“TëHŸ^OIÿ›\ú€‹â»ã
-›äX^
-›\ú€‹ã[ù
-Àô^X›]Jî—SP’ò[YHîì”Hﬁ[ò◊€Y]H“TëHŸ^OIÿ›\ú€‹â»äKôô]⁄€ôJ
-V…›ò[YI◊JJK
-K
-JBàYàô^ÿ›\ú€‹à\»õ›õ€ôNÇà›\úô[ùZ[ù
-Àô^X›]Jî—SP’ò[YHîì”Hﬁ[ò◊€Y]H“TëHŸ^OIÿ›\ú€‹â»äKôô]⁄€ôJ
-V…›ò[YI◊JBàÀô^X›]JïTUHﬁ[ò◊€Y]H—Uò[YOO»“TëHŸ^OIÿ›\ú€‹â»ã
-›äX^
-›\úô[ù[ù
-ô^ÿ›\ú€‹äJJK
-JBàÀô^X›]JïTUHﬁ[ò◊€Y]H—Uò[YOIÃ	»“TëHŸ^OIÿ\Z[ô…»äBàÀô^X›]JïTUHﬁ[ò◊€Y]H—Uò[YOP’TîëSï’SQT’ST“TëHŸ^OI€\›‹ﬁ[ò◊ÿ]	»äBà^Ÿ\^Ÿ\[€éÇàÀúõ€òX⁄ 
-BàòZ\ŸBàô]\õà…ÿ\YY	Œò\YY	‹›]\…ŒôŸ]‹›]\ €€õôX›
-_BÇÇôYà›‹ôWÿ€€ôõX› €€õôX›€€ôõX›Œà\›ŸX›‹›ã[ûWWJHOàX›‹›ã[ûWNÇà⁄]€€õôX›
+def get_changes(connect, limit: int = 250) -> dict[str, Any]:
+    limit = max(1, min(int(limit), 500))
+    with connect() as c:
+        device = _device_id(c)
+        rows = c.execute('SELECT * FROM sync_outbox ORDER BY CASE table_name '+ ' '.join(f"WHEN '{t}' THEN {i}" for i,t in enumerate(TABLES)) + ' ELSE 99 END, changed_at LIMIT ?', (limit,)).fetchall()
+        changes = []
+        for item in rows:
+            table = item['table_name']
+            payload = _encode_row(c, table, item['record_uuid']) if item['operation'] == 'upsert' else None
+            state = c.execute('SELECT server_revision FROM sync_state WHERE table_name=? AND record_uuid=?', (table,item['record_uuid'])).fetchone()
+            changes.append({'eventId':item['event_id'],'tableName':table,'recordUuid':item['record_uuid'],'operation':item['operation'],'baseRevision':state['server_revision'] if state else 0,'payload':payload,'deviceId':device})
+        return {'deviceId':device,'changes':changes,'remaining':max(0,c.execute('SELECT COUNT(*) FROM sync_outbox').fetchone()[0]-len(changes))}
 
-H\»ŒÇàõ‹à][H[à€€ôõX›ŒÇàXõOZ][KôŸ]
-	›XõSò[YI N»ôX€‹ô›]ZY\›ä][KôŸ]
-	‹ôX€‹ô]ZY	 H‹à	… Kúô\XŸJ	ÀIÀ	… Kõ›Ÿ\ä
-BàYàXõHõ›[àPìT»‹àõ›ôX€‹ô›]ZYÇà€€ù[ùYBàÿÿ[‹^[ÿYZú€€ãô[\ ][KôŸ]
-	€ÿÿ[^[ÿY	 K[ú›\ôWÿ\ÿ⁄ZOQò[ŸJHYà][KôŸ]
-	€ÿÿ[^[ÿY	 H\»õ›õ€ôH[ŸHõ€ôBà€›Y‹^[ÿYZú€€ãô[\ ][KôŸ]
-	ÿ€›Y^[ÿY	 K[ú›\ôWÿ\ÿ⁄ZOQò[ŸJHYà][KôŸ]
-	ÿ€›Y^[ÿY	 H\»õ›õ€ôH[ŸHõ€ôBàÀô^X›]J	“Sî—TïSï»ﬁ[ò◊ÿ€€ôõX› XõW€ò[YKôX€‹ô›]ZYÿÿ[‹^[ÿY€›Y‹^[ÿY€›Y‹ô]ö\⁄[€äHêSQT ÀÀÀÀ H”à””ëìP’
-XõW€ò[YKôX€‹ô›]ZY
-H»TUH—Uÿÿ[‹^[ÿYY^€YYõÿÿ[‹^[ÿY€›Y‹^[ÿYY^€YYò€›Y‹^[ÿY€›Y‹ô]ö\⁄[€èY^€YYò€›Y‹ô]ö\⁄[€ã\]Yÿ]P’TîëSï’SQT’ST	À
-XõKôX€‹ô›]ZYÿÿ[‹^[ÿY€›Y‹^[ÿY[ù
-][KôŸ]
-	ÿ€›Yô]ö\⁄[€â H‹à
-JJBàô]\õà…‹›‹ôY	Œõ[ä€€ôõX› K	‹›]\…ŒôŸ]‹›]\ €€õôX›
-_BÇÇôYà\›ÿ€€ôõX› €€õôX›
-HOà\›ŸX›‹›ã[ûWWNÇà⁄]€€õôX›
 
-H\»ŒÇàõ›‹œXÀô^X›]J	‘—SP’
-àîì”Hﬁ[ò◊ÿ€€ôõX›»‘ëTàñH\]Yÿ]	 Kôô]⁄[
+def acknowledge(connect, accepted: list[dict[str, Any]]) -> dict[str, Any]:
+    with connect() as c:
+        for item in accepted:
+            table=item.get('tableName'); record_uuid=str(item.get('recordUuid') or '').replace('-','').lower(); event_id=str(item.get('eventId') or '').replace('-','').lower(); revision=int(item.get('revision',0))
+            if table not in TABLES or not record_uuid or revision < 1:
+                continue
+            c.execute('INSERT INTO sync_state(table_name,record_uuid,server_revision,last_synced_at) VALUES(?,?,?,CURRENT_TIMESTAMP) ON CONFLICT(table_name,record_uuid) DO UPDATE SET server_revision=excluded.server_revision,last_synced_at=CURRENT_TIMESTAMP',(table,record_uuid,revision))
+            c.execute('DELETE FROM sync_outbox WHERE table_name=? AND record_uuid=? AND event_id=?',(table,record_uuid,event_id))
+    return {'acknowledged':len(accepted),'status':get_status(connect)}
 
-Bàô]\õàﬁ…›XõSò[YIŒúñ…›XõW€ò[YI◊K	‹ôX€‹ô]ZY	Œúñ…‹ôX€‹ô›]ZY	◊K	€ÿÿ[^[ÿY	Œöú€€ãõÿY ñ…€ÿÿ[‹^[ÿY	◊JHYàñ…€ÿÿ[‹^[ÿY	◊H[ŸHõ€ôK	ÿ€›Y^[ÿY	Œöú€€ãõÿY ñ…ÿ€›Y‹^[ÿY	◊JHYàñ…ÿ€›Y‹^[ÿY	◊H[ŸHõ€ôK	ÿ€›Yô]ö\⁄[€âŒúñ…ÿ€›Y‹ô]ö\⁄[€â◊_Hõ‹àà[àõ›‹◊BÇÇôYàô\€€ôWÿ€€ôõX›
-€€õôX›XõNà›ãôX€‹ô›]ZYà›ã⁄⁄XŸNà›äHOàX›‹›ã[ûWNÇàôX€‹ô›]ZY\›äôX€‹ô›]ZY
-Kúô\XŸJ	ÀIÀ	… Kõ›Ÿ\ä
-BàYàXõHõ›[àPìT»‹à⁄⁄XŸHõ›[à
-	€ÿÿ[	À	ÿ€›Y	 NÇàòZ\ŸHò[YQ\úõ‹ä	“[ùò[Y€€ôõX›ô\€€][€ãâ Bà⁄]€€õôX›
 
-H\»ŒÇàÀô^X›]J	–ëQ“SàSSQQPUI Bà€€ôõX›XÀô^X›]J	‘—SP’
-àîì”Hﬁ[ò◊ÿ€€ôõX›»“TëHXõW€ò[YOO»SëôX€‹ô›]ZYO…À
-XõKôX€‹ô›]ZY
-JKôô]⁄€ôJ
-BàYàõ›€€ôõX›àòZ\ŸHò[YQ\úõ‹ä	‘ﬁ[ò⁄õ€ö^ò][€à€€ôõX›õ›õ›[ôâ Bàô]ö\⁄[€èZ[ù
-€€ôõX›…ÿ€›Y‹ô]ö\⁄[€â◊JBàYà⁄⁄XŸOOIÿ€›Y	ŒÇà]ô[ù^…›XõSò[YIŒùXõK	‹ôX€‹ô]ZY	ŒúôX€‹ô›]ZY	€‹\ò][€âŒâ›\Ÿ\ù	»Yà€€ôõX›…ÿ€›Y‹^[ÿY	◊H[ŸH	Ÿ[]IÀ	‹^[ÿY	Œöú€€ãõÿY €€ôõX›…ÿ€›Y‹^[ÿY	◊JHYà€€ôõX›…ÿ€›Y‹^[ÿY	◊H[ŸHõ€ôK	‹ô]ö\⁄[€âŒúô]ö\⁄[€üBàÀô^X›]JïTUHﬁ[ò◊€Y]H—Uò[YOIÃI»“TëHŸ^OIÿ\Z[ô…»äBàÿ\W€€ôJÀ]ô[ù
-BàÀô^X›]JïTUHﬁ[ò◊€Y]H—Uò[YOIÃ	»“TëHŸ^OIÿ\Z[ô…»äBà[ŸNÇàÀô^X›]J	“Sî—TïSï»ﬁ[ò◊‹›]JXõW€ò[YKôX€‹ô›]ZYŸ\ùô\ó‹ô]ö\⁄[€ã\›‹ﬁ[òŸYÿ]
-HêSQT ÀÀÀ’TîëSï’SQT’ST
-H”à””ëìP’
-XõW€ò[YKôX€‹ô›]ZY
-H»TUH—UŸ\ùô\ó‹ô]ö\⁄[€èY^€YYúŸ\ùô\ó‹ô]ö\⁄[€ã\›‹ﬁ[òŸYÿ]P’TîëSï’SQT’ST	À
-XõKôX€‹ô›]ZYô]ö\⁄[€äJBàÀô^X›]J	’TUHﬁ[ò◊€›]õﬁ—U]ô[ù⁄YOÀ⁄[ôŸYÿ]P’TîëSï’SQT’ST“TëHXõW€ò[YOO»SëôX€‹ô›]ZYO…À
-]ZYù]ZY
+def _local_id(c, table: str, sync_uuid: str | None) -> int | None:
+    if not sync_uuid:
+        return None
+    found=c.execute(f'SELECT id FROM {table} WHERE sync_uuid=?',(sync_uuid,)).fetchone()
+    if not found:
+        raise ValueError(f'Missing linked {table} record during synchronization.')
+    return int(found['id'])
 
-Kö^XõKôX€‹ô›]ZY
-JBàÀô^X›]J	—SUHîì”Hﬁ[ò◊ÿ€€ôõX›»“TëHXõW€ò[YOO»SëôX€‹ô›]ZYO…À
-XõKôX€‹ô›]ZY
-JBàô]\õàŸ]‹›]\ €€õôX›
-B
+
+def _apply_one(c, event: dict[str, Any]) -> None:
+    table=event.get('tableName') or event.get('table_name')
+    record_uuid=str(event.get('recordUuid') or event.get('record_uuid') or '').replace('-','').lower()
+    operation=event.get('operation')
+    if table not in TABLES or not record_uuid or operation not in ('upsert','delete'):
+        raise ValueError('Unsupported synchronization event.')
+    if operation == 'delete':
+        c.execute(f'DELETE FROM {table} WHERE sync_uuid=?',(record_uuid,))
+    else:
+        payload=event.get('payload') or {}
+        if isinstance(payload,str): payload=json.loads(payload)
+        data=dict(payload); data['sync_uuid']=record_uuid; data.pop('id',None)
+        for fk,(parent,remote_key) in FK_MAP.get(table,{}).items():
+            remote_uuid=data.pop(remote_key,None)
+            data[fk]=_local_id(c,parent,remote_uuid)
+        allowed={x['name'] for x in c.execute(f'PRAGMA table_info({table})')} - {'id'}
+        if any(key not in allowed for key in data):
+            raise ValueError(f'Unsupported fields in synchronized {table} record.')
+        existing=c.execute(f'SELECT id FROM {table} WHERE sync_uuid=?',(record_uuid,)).fetchone()
+        columns=list(data.keys())
+        if existing:
+            assignments=','.join(f'{key}=?' for key in columns if key!='sync_uuid')
+            values=[data[key] for key in columns if key!='sync_uuid']+[record_uuid]
+            if assignments: c.execute(f'UPDATE {table} SET {assignments} WHERE sync_uuid=?',values)
+        else:
+            c.execute(f'INSERT INTO {table}({','.join(columns)}) VALUES({','.join('?' for _ in columns)})',[data[k] for k in columns])
+    revision=int(event.get('revision') or 0)
+    c.execute('INSERT INTO sync_state(table_name,record_uuid,server_revision,last_synced_at) VALUES(?,?,?,CURRENT_TIMESTAMP) ON CONFLICT(table_name,record_uuid) DO UPDATE SET server_revision=excluded.server_revision,last_synced_at=CURRENT_TIMESTAMP',(table,record_uuid,revision))
+    c.execute('DELETE FROM sync_outbox WHERE table_name=? AND record_uuid=?',(table,record_uuid))
+    c.execute('DELETE FROM sync_conflicts WHERE table_name=? AND record_uuid=?',(table,record_uuid))
+
+
+def apply_events(connect, events: list[dict[str, Any]], next_cursor: int | None = None) -> dict[str, Any]:
+    applied=0
+    with connect() as c:
+        c.execute('BEGIN IMMEDIATE')
+        device=_device_id(c)
+        c.execute("UPDATE sync_meta SET value='1' WHERE key='applying'")
+        try:
+            for event in events:
+                table=event.get('tableName') or event.get('table_name')
+                record_uuid=str(event.get('recordUuid') or event.get('record_uuid') or '').replace('-','').lower()
+                if event.get('deviceId') == device or event.get('device_id') == device:
+                    c.execute('INSERT INTO sync_state(table_name,record_uuid,server_revision,last_synced_at) VALUES(?,?,?,CURRENT_TIMESTAMP) ON CONFLICT(table_name,record_uuid) DO UPDATE SET server_revision=excluded.server_revision,last_synced_at=CURRENT_TIMESTAMP',(table,record_uuid,int(event.get('revision') or 0)))
+                else:
+                    pending=c.execute('SELECT 1 FROM sync_outbox WHERE table_name=? AND record_uuid=?',(table,record_uuid)).fetchone()
+                    if pending:
+                        raise ValueError('This record has local changes that must be pushed or resolved before cloud changes can be applied.')
+                    _apply_one(c,event); applied+=1
+                cursor=int(event.get('cursor') or 0)
+                if cursor:
+                    c.execute("UPDATE sync_meta SET value=? WHERE key='cursor'",(str(max(cursor,int(c.execute("SELECT value FROM sync_meta WHERE key='cursor'").fetchone()['value'])),),))
+            if next_cursor is not None:
+                current=int(c.execute("SELECT value FROM sync_meta WHERE key='cursor'").fetchone()['value'])
+                c.execute("UPDATE sync_meta SET value=? WHERE key='cursor'",(str(max(current,int(next_cursor))),))
+            c.execute("UPDATE sync_meta SET value='0' WHERE key='applying'")
+            c.execute("UPDATE sync_meta SET value=CURRENT_TIMESTAMP WHERE key='last_sync_at'")
+        except Exception:
+            c.rollback()
+            raise
+    return {'applied':applied,'status':get_status(connect)}
+
+
+def store_conflicts(connect, conflicts: list[dict[str, Any]]) -> dict[str, Any]:
+    with connect() as c:
+        for item in conflicts:
+            table=item.get('tableName'); record_uuid=str(item.get('recordUuid') or '').replace('-','').lower()
+            if table not in TABLES or not record_uuid:
+                continue
+            local_payload=json.dumps(item.get('localPayload'),ensure_ascii=False) if item.get('localPayload') is not None else None
+            cloud_payload=json.dumps(item.get('cloudPayload'),ensure_ascii=False) if item.get('cloudPayload') is not None else None
+            c.execute('INSERT INTO sync_conflicts(table_name,record_uuid,local_payload,cloud_payload,cloud_revision) VALUES(?,?,?,?,?) ON CONFLICT(table_name,record_uuid) DO UPDATE SET local_payload=excluded.local_payload,cloud_payload=excluded.cloud_payload,cloud_revision=excluded.cloud_revision,updated_at=CURRENT_TIMESTAMP',(table,record_uuid,local_payload,cloud_payload,int(item.get('cloudRevision') or 0)))
+    return {'stored':len(conflicts),'status':get_status(connect)}
+
+
+def list_conflicts(connect) -> list[dict[str, Any]]:
+    with connect() as c:
+        rows=c.execute('SELECT * FROM sync_conflicts ORDER BY updated_at').fetchall()
+        return [{'tableName':r['table_name'],'recordUuid':r['record_uuid'],'localPayload':json.loads(r['local_payload']) if r['local_payload'] else None,'cloudPayload':json.loads(r['cloud_payload']) if r['cloud_payload'] else None,'cloudRevision':r['cloud_revision']} for r in rows]
+
+
+def resolve_conflict(connect, table: str, record_uuid: str, choice: str) -> dict[str, Any]:
+    record_uuid=str(record_uuid).replace('-','').lower()
+    if table not in TABLES or choice not in ('local','cloud'):
+        raise ValueError('Invalid conflict resolution.')
+    with connect() as c:
+        c.execute('BEGIN IMMEDIATE')
+        conflict=c.execute('SELECT * FROM sync_conflicts WHERE table_name=? AND record_uuid=?',(table,record_uuid)).fetchone()
+        if not conflict: raise ValueError('Synchronization conflict not found.')
+        revision=int(conflict['cloud_revision'])
+        if choice=='cloud':
+            event={'tableName':table,'recordUuid':record_uuid,'operation':'upsert' if conflict['cloud_payload'] else 'delete','payload':json.loads(conflict['cloud_payload']) if conflict['cloud_payload'] else None,'revision':revision}
+            c.execute("UPDATE sync_meta SET value='1' WHERE key='applying'")
+            _apply_one(c,event)
+            c.execute("UPDATE sync_meta SET value='0' WHERE key='applying'")
+        else:
+            c.execute('INSERT INTO sync_state(table_name,record_uuid,server_revision,last_synced_at) VALUES(?,?,?,CURRENT_TIMESTAMP) ON CONFLICT(table_name,record_uuid) DO UPDATE SET server_revision=excluded.server_revision,last_synced_at=CURRENT_TIMESTAMP',(table,record_uuid,revision))
+            c.execute('UPDATE sync_outbox SET event_id=?,changed_at=CURRENT_TIMESTAMP WHERE table_name=? AND record_uuid=?',(uuid.uuid4().hex,table,record_uuid))
+        c.execute('DELETE FROM sync_conflicts WHERE table_name=? AND record_uuid=?',(table,record_uuid))
+    return get_status(connect)
