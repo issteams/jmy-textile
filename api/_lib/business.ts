@@ -8,7 +8,7 @@ export async function cloudSnapshot(workspaceId:string){
  const rows:any=Object.fromEntries(TABLES.map(t=>[t,[]]))
  for(const r of data){if(rows[r.table_name])rows[r.table_name].push({id:n(r.record_id),uuid:uuid(r.record_uuid),p:typeof r.payload==='string'?JSON.parse(r.payload):(r.payload||{})})}
  const m=maps(rows),id=(t:string,u:any)=>u?(m[t]?.get(uuid(u))?.id??null):null
- const products=rows.products.map((r:any)=>({id:r.id,name:r.p.name,category:r.p.category,sku:r.p.sku,qty:n(r.p.qty),unit:r.p.unit||'pieces',price:n(r.p.price),reorderLevel:n(r.p.reorder_level??r.p.reorderLevel),createdAt:r.p.created_at||''}))
+ const products=rows.products.map((r:any)=>({id:r.id,name:r.p.name,category:r.p.category,sku:r.p.sku,qty:n(r.p.qty),unit:r.p.unit||'pieces',price:n(r.p.price),reorderLevel:n(r.p.reorder_level??r.p.reorderLevel),createdAt:r.p.created_at||'',imageUrl:r.p.image_url||r.p.imageUrl||null}))
  const suppliers=rows.suppliers.map((r:any)=>({id:r.id,name:r.p.name,phone:r.p.phone||'',email:r.p.email||'',address:r.p.address||'',notes:r.p.notes||'',created_at:r.p.created_at||''}))
  const saleItems=rows.sale_items.map((r:any)=>({saleUuid:uuid(r.p.sale_sync_uuid),productId:id('products',r.p.product_sync_uuid),productName:r.p.product_name,quantity:n(r.p.quantity),unitPrice:n(r.p.unit_price),lineTotal:n(r.p.line_total)}))
  const purchaseItems=rows.purchase_items.map((r:any)=>({purchaseUuid:uuid(r.p.purchase_sync_uuid),productId:id('products',r.p.product_sync_uuid),productName:r.p.product_name,quantity:n(r.p.quantity),unitCost:n(r.p.unit_cost),lineTotal:n(r.p.line_total)}))
